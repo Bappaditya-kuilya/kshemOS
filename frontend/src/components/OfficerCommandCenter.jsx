@@ -100,7 +100,7 @@ function GraphPanel() {
     setError(null);
 
     try {
-      const res = await lookupFraudRing(target);
+      const res = await lookupFraudRing(target, analystToken);
       setRing(res);
       setAccountId(target);
 

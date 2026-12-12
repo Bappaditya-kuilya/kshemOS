@@ -335,6 +335,7 @@ export default function IncidentDetail({
   onUpdate,
   onOpenConflict,
   onOpenOutbox,
+  analystToken = '',
 }) {
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -347,10 +348,12 @@ export default function IncidentDetail({
 
     setRing(null);
 
-    if (incident.linked_account) {
-      lookupFraudRing(incident.linked_account).then(
-        (r) => !cancelled && setRing(r)
-      );
+    if (incident.linked_account && analystToken.trim()) {
+      lookupFraudRing(incident.linked_account, analystToken)
+        .then((r) => !cancelled && setRing(r))
+        .catch(() => {
+          if (!cancelled) setRing(null);
+        });
     }
 
     return () => {
