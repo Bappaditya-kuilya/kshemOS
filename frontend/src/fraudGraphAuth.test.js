@@ -26,4 +26,8 @@ test('IncidentDetail does not fire an unauthenticated ring lookup', () => {
   const detail = read('components/incidentDashboard/IncidentDetail.jsx');
   assert.match(detail, /lookupFraudRing\(incident\.linked_account,\s*analystToken\)/);
   assert.match(detail, /\.catch\(/, 'lookup failures must be handled, not unhandled rejections');
+  assert.match(detail, /\[incident\.linked_account,\s*analystToken\]/, 'token changes must re-run lookup');
+
+  const dashboard = read('components/IncidentDashboardView.jsx');
+  assert.match(dashboard, /analystToken=\{analystToken\}/, 'dashboard must forward the token to IncidentDetail');
 });
