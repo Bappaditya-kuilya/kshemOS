@@ -912,6 +912,8 @@ import {
   defaultMuleFreezeStore,
   parseFinancialEntities as parseFinancialEntitiesLocal,
   evaluateMuleRisk as evaluateMuleRiskLocal,
+  normalizeParseResponse,
+  normalizeStatsResponse,
 } from './muleFreezeStore.js';
 
 export async function parseFinancialEntitiesApi(text) {
@@ -921,7 +923,7 @@ export async function parseFinancialEntitiesApi(text) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text }),
     });
-    if (res.ok) return await res.json();
+    if (res.ok) return normalizeParseResponse(await res.json());
   } catch {
     // Fallback to local
   }
@@ -1011,7 +1013,7 @@ export async function revokeMuleFreezeApi(freezeId, revokingOfficerBadgeId, revo
 export async function fetchMuleFreezeStatsApi() {
   try {
     const res = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/mule-freeze/stats`);
-    if (res.ok) return await res.json();
+    if (res.ok) return normalizeStatsResponse(await res.json());
   } catch {
     // Fallback to local store
   }
