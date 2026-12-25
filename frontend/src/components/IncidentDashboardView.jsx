@@ -98,7 +98,7 @@ function FeedStatus({ source, now, error }) {
 
         <Clock size={12} aria-hidden="true" />
 
-        Updated {formatClock(now)} Ã‚Â· refreshes every {POLL_MS / 1000}s
+        Updated {formatClock(now)} · refreshes every {POLL_MS / 1000}s
 
       </span>
 
@@ -152,7 +152,7 @@ function FeedStatus({ source, now, error }) {
 
           {live ? <Radio size={12} aria-hidden="true" /> : <WifiOff size={12} aria-hidden="true" />}
 
-          {live ? 'Live Ã‚Â· HQ Synced Feed' : 'Field Mode Ã‚Â· Local Cache Active'}
+          {live ? 'Live · HQ Synced Feed' : 'Field Mode · Local Cache Active'}
 
         </span>
 
@@ -218,7 +218,7 @@ export default function IncidentDashboardView({ analystToken = '', externalFeed 
 
       <p className="text-sm text-[var(--mist)] py-10 text-center">
 
-        {error ? `Could not load incidents: ${error}` : 'Connecting to the incident feedÃ¢â‚¬Â¦'}
+        {error ? `Could not load incidents: ${error}` : 'Connecting to the incident feed…'}
 
       </p>
 
@@ -428,7 +428,7 @@ export default function IncidentDashboardView({ analystToken = '', externalFeed 
                 {snapshot.coverage
                   .filter((c) => c.load_ratio >= 1.5)
                   .map((c) => `${c.region} (${Math.round(c.load_ratio * 100)}% load, ${c.weighted_load} pts)`)
-                  .join(' Ã‚Â· ')} Ã¢â‚¬â€ Reinforcement from adjacent commands recommended.
+                  .join(' · ')} — Reinforcement from adjacent commands recommended.
               </div>
             </div>
           </div>
@@ -574,7 +574,7 @@ export default function IncidentDashboardView({ analystToken = '', externalFeed 
 
             <p>
 
-              Reports filed through the Citizen Portal (Verify Ã¢â€ â€™ File a report) appear here within{' '}
+              Reports filed through the Citizen Portal (Verify → File a report) appear here within{' '}
 
               {POLL_MS / 1000} seconds, grouped by severity and region. Set how many officers are on duty in each
 
@@ -616,7 +616,7 @@ export default function IncidentDashboardView({ analystToken = '', externalFeed 
 
           Load = severity-weighted open cases (critical {SEVERITY_WEIGHT.critical}, high {SEVERITY_WEIGHT.high}, medium{' '}
 
-          {SEVERITY_WEIGHT.medium}, low {SEVERITY_WEIGHT.low}) ÃƒÂ· officers on duty Ãƒâ€” {CASE_CAPACITY_PER_OFFICER}. Trend
+          {SEVERITY_WEIGHT.medium}, low {SEVERITY_WEIGHT.low}) · officers on duty × {CASE_CAPACITY_PER_OFFICER}. Trend
 
           lines show the last 12 hours at current staffing.
 

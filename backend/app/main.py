@@ -115,7 +115,7 @@ from app.routers import (
 app = FastAPI(
     title="KshemOS API",
     description=(
-        "AI operating system for digital public safety â€” digital-arrest scam "
+        "AI operating system for digital public safety — digital-arrest scam "
         "detection, counterfeit currency scanning, fraud-graph intelligence, "
         "citizen assistant, and officer copilot, wired together as a set of "
         "collaborating agents."
@@ -123,7 +123,7 @@ app = FastAPI(
     version="0.1.0",
 )
 
-# Permissive CORS for hackathon demo purposes â€” tighten before any real deployment.
+# Permissive CORS for hackathon demo purposes — tighten before any real deployment.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
