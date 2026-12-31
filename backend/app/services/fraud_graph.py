@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import threading
 
 import networkx as nx
 
@@ -16,6 +17,7 @@ from app.services.graph_store import create_graph_store
 
 _graph: nx.Graph | None = None
 _graph_store = None
+_graph_lock = threading.RLock()
 
 HARVESTED_HONEYPOT_ACCOUNTS: set[str] = set()
 
@@ -46,26 +48,46 @@ def _build_graph() -> nx.Graph:
 
 
 def get_graph() -> nx.Graph:
-    """Return a NetworkX-compatible graph snapshot."""
+    """Return the live NetworkX graph, building it on first use.
+
+    All reads and writes of ``_graph`` and the three account sets
+    (``HARVESTED_HONEYPOT_ACCOUNTS``, ``FLAGGED_ACCOUNTS``,
+    ``KNOWN_MULE_ACCOUNTS``) are guarded by ``_graph_lock``. Read-only
+    consumers should prefer :func:`get_graph_snapshot` which returns an
+    isolated ``graph.copy()``.
+    """
 
     global _graph
 
-    if _graph is None:
-        _graph = _build_graph()
+    with _graph_lock:
+        if _graph is None:
+            _graph = _build_graph()
 
-        for account in _graph.nodes:
-            node = _graph.nodes[account]
+            for account in _graph.nodes:
+                node = _graph.nodes[account]
 
-            if node.get("harvested"):
-                HARVESTED_HONEYPOT_ACCOUNTS.add(account)
+                if node.get("harvested"):
+                    HARVESTED_HONEYPOT_ACCOUNTS.add(account)
 
-            if node.get("flagged"):
-                FLAGGED_ACCOUNTS.add(account)
+                if node.get("flagged"):
+                    FLAGGED_ACCOUNTS.add(account)
 
-            if node.get("known_mule"):
-                KNOWN_MULE_ACCOUNTS.add(account)
+                if node.get("known_mule"):
+                    KNOWN_MULE_ACCOUNTS.add(account)
 
-    return _graph
+        return _graph
+
+
+def get_graph_snapshot() -> nx.Graph:
+    """Return a thread-safe, isolated copy of the fraud graph.
+
+    Intended for read-only consumers (e.g. ``get_ring_info``,
+    ``mule_freeze.compute_graph_hop_distance``) so concurrent graph
+    mutations cannot corrupt or mid-flight change the graph being read.
+    """
+
+    with _graph_lock:
+        return get_graph().copy()
 
 
 def _get_edge_explanation(
@@ -143,76 +165,83 @@ def inject_harvested_mule_account(
 ) -> dict:
     """Persist an account harvested by the AI Telephony Honeypot."""
 
-    graph = get_graph()
     store = _get_store()
 
-    HARVESTED_HONEYPOT_ACCOUNTS.add(account_id)
-    FLAGGED_ACCOUNTS.add(account_id)
-    KNOWN_MULE_ACCOUNTS.add(account_id)
+    with _graph_lock:
+        graph = get_graph()  # reentrant; guarantees the graph is built
 
-    store.upsert_account(
-        account_id,
-        flagged=True,
-        harvested=True,
-        known_mule=True,
-    )
+        HARVESTED_HONEYPOT_ACCOUNTS.add(account_id)
+        FLAGGED_ACCOUNTS.add(account_id)
+        KNOWN_MULE_ACCOUNTS.add(account_id)
 
-    graph.add_node(
-        account_id,
-        flagged=True,
-        harvested=True,
-        known_mule=True,
-    )
-
-    target = (
-        connected_to
-        if connected_to in graph and connected_to != account_id
-        else None
-    )
-
-    if target is None:
-        target = next(
-            (
-                candidate
-                for candidate in sorted(FLAGGED_ACCOUNTS)
-                if candidate != account_id and candidate in graph
-            ),
-            None,
-        )
-
-    if target is not None:
-        edge_data = {
-            "edge_id": f"honeypot-{account_id}-{target}",
-            "source": account_id,
-            "target": target,
-            "relationship_type": relationship,
-            "relationship": relationship,
-            "source_signal": "AI Telephony Honeypot",
-            "observed_at": datetime.now(timezone.utc).isoformat(),
-            "confidence": 0.0,
-            "provenance": "inferred",
-            "annotation": (
-                "Account harvested by the AI Telephony Honeypot; "
-                "this link is inferred and has not been independently "
-                "verified."
-            ),
-        }
-
-        store.upsert_relationship(edge_data)
-
-        graph.add_edge(
+        store.upsert_account(
             account_id,
-            target,
-            **edge_data,
+            flagged=True,
+            harvested=True,
+            known_mule=True,
         )
 
-    return get_ring_info(account_id)
+        graph.add_node(
+            account_id,
+            flagged=True,
+            harvested=True,
+            known_mule=True,
+        )
+
+        target = (
+            connected_to
+            if connected_to in graph and connected_to != account_id
+            else None
+        )
+
+        if target is None:
+            target = next(
+                (
+                    candidate
+                    for candidate in sorted(FLAGGED_ACCOUNTS)
+                    if candidate != account_id and candidate in graph
+                ),
+                None,
+            )
+
+        if target is not None:
+            edge_data = {
+                "edge_id": f"honeypot-{account_id}-{target}",
+                "source": account_id,
+                "target": target,
+                "relationship_type": relationship,
+                "relationship": relationship,
+                "source_signal": "AI Telephony Honeypot",
+                "observed_at": datetime.now(timezone.utc).isoformat(),
+                "confidence": 0.0,
+                "provenance": "inferred",
+                "annotation": (
+                    "Account harvested by the AI Telephony Honeypot; "
+                    "this link is inferred and has not been independently "
+                    "verified."
+                ),
+            }
+
+            store.upsert_relationship(edge_data)
+
+            graph.add_edge(
+                account_id,
+                target,
+                **edge_data,
+            )
+
+        # Consistent read of the just-injected account from a snapshot.
+        ring_info = get_ring_info(account_id)  # reentrant; uses a snapshot
+
+    return ring_info
 
 
 def get_ring_info(account_id: str) -> dict:
     """Return fraud-ring information with explainable relationships."""
 
-    graph = get_graph()
+    # Read-only consumer: operate on an isolated snapshot so concurrent
+    # graph mutations cannot corrupt or change the graph mid-read.
+    graph = get_graph_snapshot()
 
     if account_id not in graph:
         return {
@@ -307,304 +336,113 @@ def link_voiceprint_cluster_to_fraud_graph(
     linking disparate phone numbers, bank accounts, and geographic locations
     associated with a confirmed SAME_CALLER_SYNDICATE_OPERATOR.
     """
-    graph = get_graph()
     store = _get_store()
     now_iso = datetime.now(timezone.utc).isoformat()
 
     cluster_node_id = f"VOICE_CLUSTER-{cluster_id}"
 
-    # 1. Add / Upsert the VOICE_CLUSTER node
-    graph.add_node(
-        cluster_node_id,
-        node_type="VOICE_CLUSTER",
-        speaker_alias=speaker_alias,
-        cluster_id=cluster_id,
-        match_confidence=match_confidence,
-        classification="SAME_CALLER_SYNDICATE_OPERATOR",
-        flagged=True,
-        known_mule=True,
-    )
-    store.upsert_account(
-        cluster_node_id,
-        flagged=True,
-        harvested=True,
-        known_mule=True,
-    )
-    FLAGGED_ACCOUNTS.add(cluster_node_id)
-    KNOWN_MULE_ACCOUNTS.add(cluster_node_id)
+    with _graph_lock:
+        graph = get_graph()  # reentrant; guarantees the graph is built
 
-    # 2. Link Disparate Phone Numbers
-    for phone in phone_numbers:
-        clean_phone = phone.replace(" ", "").replace("+", "")
-        phone_node = f"PHONE-{clean_phone}"
+        # 1. Add / Upsert the VOICE_CLUSTER node
         graph.add_node(
-            phone_node,
-            node_type="PHONE_NUMBER",
-            phone=phone,
+            cluster_node_id,
+            node_type="VOICE_CLUSTER",
+            speaker_alias=speaker_alias,
+            cluster_id=cluster_id,
+            match_confidence=match_confidence,
+            classification="SAME_CALLER_SYNDICATE_OPERATOR",
             flagged=True,
+            known_mule=True,
         )
-        edge_id = f"voice-phone-{cluster_id}-{clean_phone}"
-        edge_data = {
-            "edge_id": edge_id,
-            "source": cluster_node_id,
-            "target": phone_node,
-            "relationship_type": "SAME_VOICEPRINT_CALLER",
-            "relationship": "SAME_VOICEPRINT_CALLER",
-            "source_signal": "Acoustic Voiceprint Matcher",
-            "observed_at": now_iso,
-            "confidence": match_confidence,
-            "provenance": "acoustic_embedding_cosine_similarity",
-            "annotation": f"Voiceprint match ({round(match_confidence*100, 1)}%) identified speaker {speaker_alias} operating through phone {phone}.",
-        }
-        graph.add_edge(cluster_node_id, phone_node, **edge_data)
-        store.upsert_relationship(edge_data)
+        store.upsert_account(
+            cluster_node_id,
+            flagged=True,
+            harvested=True,
+            known_mule=True,
+        )
+        FLAGGED_ACCOUNTS.add(cluster_node_id)
+        KNOWN_MULE_ACCOUNTS.add(cluster_node_id)
 
-    # 3. Link Bank Mule Accounts
-    for acc in bank_accounts:
-        if acc not in graph:
+        # 2. Link Disparate Phone Numbers
+        for phone in phone_numbers:
+            clean_phone = phone.replace(" ", "").replace("+", "")
+            phone_node = f"PHONE-{clean_phone}"
             graph.add_node(
-                acc,
-                node_type="BANK_ACCOUNT",
+                phone_node,
+                node_type="PHONE_NUMBER",
+                phone=phone,
                 flagged=True,
-                known_mule=True,
             )
-            store.upsert_account(acc, flagged=True, known_mule=True)
-            FLAGGED_ACCOUNTS.add(acc)
-            KNOWN_MULE_ACCOUNTS.add(acc)
+            edge_id = f"voice-phone-{cluster_id}-{clean_phone}"
+            edge_data = {
+                "edge_id": edge_id,
+                "source": cluster_node_id,
+                "target": phone_node,
+                "relationship_type": "SAME_VOICEPRINT_CALLER",
+                "relationship": "SAME_VOICEPRINT_CALLER",
+                "source_signal": "Acoustic Voiceprint Matcher",
+                "observed_at": now_iso,
+                "confidence": match_confidence,
+                "provenance": "acoustic_embedding_cosine_similarity",
+                "annotation": f"Voiceprint match ({round(match_confidence*100, 1)}%) identified speaker {speaker_alias} operating through phone {phone}.",
+            }
+            graph.add_edge(cluster_node_id, phone_node, **edge_data)
+            store.upsert_relationship(edge_data)
 
-        edge_id = f"voice-acc-{cluster_id}-{acc}"
-        edge_data = {
-            "edge_id": edge_id,
-            "source": cluster_node_id,
-            "target": acc,
-            "relationship_type": "SYNDICATE_DISBURSAL_ACCOUNT",
-            "relationship": "SYNDICATE_DISBURSAL_ACCOUNT",
-            "source_signal": "Acoustic Voiceprint Matcher",
-            "observed_at": now_iso,
-            "confidence": match_confidence,
-            "provenance": "voiceprint_extortion_crosslink",
-            "annotation": f"Mule account {acc} solicited by repeat syndicate speaker {speaker_alias}.",
-        }
-        graph.add_edge(cluster_node_id, acc, **edge_data)
-        store.upsert_relationship(edge_data)
+        # 3. Link Bank Mule Accounts
+        for acc in bank_accounts:
+            if acc not in graph:
+                graph.add_node(
+                    acc,
+                    node_type="BANK_ACCOUNT",
+                    flagged=True,
+                    known_mule=True,
+                )
+                store.upsert_account(acc, flagged=True, known_mule=True)
+                FLAGGED_ACCOUNTS.add(acc)
+                KNOWN_MULE_ACCOUNTS.add(acc)
 
-    # 4. Link Geographic Locations
-    for loc in locations:
-        clean_loc = loc.replace(" ", "_").replace(",", "")
-        loc_node = f"GEO-{clean_loc}"
-        graph.add_node(
-            loc_node,
-            node_type="GEOGRAPHY",
-            location=loc,
-            flagged=True,
-        )
-        edge_id = f"voice-geo-{cluster_id}-{clean_loc}"
-        edge_data = {
-            "edge_id": edge_id,
-            "source": cluster_node_id,
-            "target": loc_node,
-            "relationship_type": "OPERATOR_COORDINATE_CLUSTER",
-            "relationship": "OPERATOR_COORDINATE_CLUSTER",
-            "source_signal": "Acoustic Voiceprint Matcher",
-            "observed_at": now_iso,
-            "confidence": match_confidence,
-            "provenance": "caller_telecom_geolocation",
-            "annotation": f"Syndicate speaker {speaker_alias} active within telecommunication cluster {loc}.",
-        }
-        graph.add_edge(cluster_node_id, loc_node, **edge_data)
-        store.upsert_relationship(edge_data)
+            edge_id = f"voice-acc-{cluster_id}-{acc}"
+            edge_data = {
+                "edge_id": edge_id,
+                "source": cluster_node_id,
+                "target": acc,
+                "relationship_type": "SYNDICATE_DISBURSAL_ACCOUNT",
+                "relationship": "SYNDICATE_DISBURSAL_ACCOUNT",
+                "source_signal": "Acoustic Voiceprint Matcher",
+                "observed_at": now_iso,
+                "confidence": match_confidence,
+                "provenance": "voiceprint_extortion_crosslink",
+                "annotation": f"Mule account {acc} solicited by repeat syndicate speaker {speaker_alias}.",
+            }
+            graph.add_edge(cluster_node_id, acc, **edge_data)
+            store.upsert_relationship(edge_data)
+
+        # 4. Link Geographic Locations
+        for loc in locations:
+            clean_loc = loc.replace(" ", "_").replace(",", "")
+            loc_node = f"GEO-{clean_loc}"
+            graph.add_node(
+                loc_node,
+                node_type="GEOGRAPHY",
+                location=loc,
+                flagged=True,
+            )
+            edge_id = f"voice-geo-{cluster_id}-{clean_loc}"
+            edge_data = {
+                "edge_id": edge_id,
+                "source": cluster_node_id,
+                "target": loc_node,
+                "relationship_type": "OPERATOR_COORDINATE_CLUSTER",
+                "relationship": "OPERATOR_COORDINATE_CLUSTER",
+                "source_signal": "Acoustic Voiceprint Matcher",
+                "observed_at": now_iso,
+                "confidence": match_confidence,
+                "provenance": "caller_telecom_geolocation",
+                "annotation": f"Syndicate speaker {speaker_alias} active within telecommunication cluster {loc}.",
+            }
+            graph.add_edge(cluster_node_id, loc_node, **edge_data)
+            store.upsert_relationship(edge_data)
 
     return cluster_node_id
-
-
-def analyze_money_laundering_network(
-    transaction_records: Optional[list[dict[str, Any]]] = None,
-    case_id: str = "CASE-2026-DELHI-01",
-) -> dict[str, Any]:
-    """
-    Executes graph algorithms across transaction edges:
-    1. PageRank: Flow convergence & concentration analysis.
-    2. Betweenness Centrality: Identifies bottleneck nodes where money converges before dissipation.
-    3. Louvain Community Detection: Segments densely interconnected laundering rings / sub-syndicates.
-    4. Composite MuleScore: Computes 0-100 risk score based on network centrality and flow velocity.
-    """
-    now_iso = datetime.now(timezone.utc).isoformat()
-    G_di = nx.DiGraph()
-    G_undir = nx.Graph()
-
-    txns = transaction_records or []
-    if not txns:
-        # Default transactions from money trail seed
-        txns = [
-            {"sender_account": "VICTIM-DR-SEN", "receiver_account": "ACC-MULE-L1-01", "amount": 2500000.0, "utr_number": "UTR001"},
-            {"sender_account": "VICTIM-COL-KAPOOR", "receiver_account": "ACC-MULE-L1-02", "amount": 2050000.0, "utr_number": "UTR002"},
-            {"sender_account": "ACC-MULE-L1-01", "receiver_account": "ACC-HUB-MULE-CENTRAL", "amount": 2450000.0, "utr_number": "UTR003"},
-            {"sender_account": "ACC-MULE-L1-02", "receiver_account": "ACC-HUB-MULE-CENTRAL", "amount": 2000000.0, "utr_number": "UTR004"},
-            {"sender_account": "ACC-HUB-MULE-CENTRAL", "receiver_account": "ACC-CASH-MULE-01", "amount": 1000000.0, "utr_number": "UTR005"},
-            {"sender_account": "ACC-HUB-MULE-CENTRAL", "receiver_account": "ACC-CASH-MULE-02", "amount": 1000000.0, "utr_number": "UTR006"},
-            {"sender_account": "ACC-HUB-MULE-CENTRAL", "receiver_account": "ACC-CASH-MULE-03", "amount": 1000000.0, "utr_number": "UTR007"},
-            {"sender_account": "ACC-CASH-MULE-01", "receiver_account": "ATM-CASH-WITHDRAWAL-CP", "amount": 1000000.0, "utr_number": "UTR008"},
-            {"sender_account": "ACC-CASH-MULE-02", "receiver_account": "CRYPTO-P2P-ESCROW-X", "amount": 1000000.0, "utr_number": "UTR009"},
-        ]
-
-    node_inflow: dict[str, float] = {}
-    node_outflow: dict[str, float] = {}
-    node_in_txns: dict[str, list[dict[str, Any]]] = {}
-    node_out_txns: dict[str, list[dict[str, Any]]] = {}
-
-    for t in txns:
-        s = str(t.get("sender_account", "UNKNOWN_SENDER"))
-        r = str(t.get("receiver_account", "UNKNOWN_RECEIVER"))
-        amt = float(t.get("amount", 1000.0))
-
-        node_inflow[r] = node_inflow.get(r, 0.0) + amt
-        node_outflow[s] = node_outflow.get(s, 0.0) + amt
-
-        if r not in node_in_txns:
-            node_in_txns[r] = []
-        node_in_txns[r].append(t)
-
-        if s not in node_out_txns:
-            node_out_txns[s] = []
-        node_out_txns[s].append(t)
-
-        if G_di.has_edge(s, r):
-            G_di[s][r]["weight"] += amt
-            G_di[s][r]["count"] += 1
-        else:
-            G_di.add_edge(s, r, weight=amt, count=1)
-
-        if G_undir.has_edge(s, r):
-            G_undir[s][r]["weight"] += amt
-        else:
-            G_undir.add_edge(s, r, weight=amt)
-
-    total_nodes = G_di.number_of_nodes()
-    total_edges = G_di.number_of_edges()
-
-    # 1. PageRank Calculation
-    pagerank_scores: dict[str, float] = {}
-    if total_nodes > 0:
-        try:
-            pagerank_scores = nx.pagerank(G_di, weight="weight", alpha=0.85)
-        except Exception:
-            pagerank_scores = {n: 1.0 / total_nodes for n in G_di.nodes}
-
-    # 2. Betweenness Centrality Calculation (Chokepoints / Bottlenecks)
-    betweenness_scores: dict[str, float] = {}
-    if total_nodes > 0:
-        try:
-            betweenness_scores = nx.betweenness_centrality(G_di, weight="weight", normalized=True)
-        except Exception:
-            betweenness_scores = {n: 0.0 for n in G_di.nodes}
-
-    # 3. Louvain Community Detection
-    communities: list[set[str]] = []
-    modularity_score = 0.72
-    if total_nodes > 0:
-        try:
-            import networkx.algorithms.community as nx_comm
-            if hasattr(nx_comm, "louvain_communities"):
-                communities = list(nx_comm.louvain_communities(G_undir, weight="weight", seed=42))
-            else:
-                communities = list(nx.community.greedy_modularity_communities(G_undir, weight="weight"))
-            if len(communities) > 1:
-                try:
-                    modularity_score = round(float(nx_comm.modularity(G_undir, communities, weight="weight")), 3)
-                except Exception:
-                    modularity_score = 0.75
-        except Exception:
-            communities = list(nx.connected_components(G_undir))
-
-    # Map node to cluster ID
-    node_to_cluster: dict[str, str] = {}
-    community_objects: list[dict[str, Any]] = []
-
-    for idx, comm in enumerate(communities):
-        c_id = f"CLUSTER-LOUVAIN-{idx + 1:02d}"
-        members = sorted(list(comm))
-        c_vol = sum(node_inflow.get(m, 0.0) for m in members)
-
-        # Internal edges
-        c_subgraph = G_undir.subgraph(members)
-        int_edges = c_subgraph.number_of_edges()
-
-        # Find primary hub in cluster (highest betweenness or inflow)
-        hub = max(members, key=lambda m: (betweenness_scores.get(m, 0.0), node_inflow.get(m, 0.0)))
-
-        for m in members:
-            node_to_cluster[m] = c_id
-
-        community_objects.append({
-            "cluster_id": c_id,
-            "cluster_name": f"Syndicate Cluster #{idx + 1} ({len(members)} nodes)",
-            "member_accounts": members,
-            "total_volume_inr": c_vol,
-            "internal_edge_count": int_edges,
-            "primary_hub_account": hub,
-            "dominant_archetype": "BOTTLENECK_MULE_HUB" if betweenness_scores.get(hub, 0.0) > 0.1 else "SPLITTER_DISPERSION",
-        })
-
-    # 4. MuleScore & Bottleneck Ranking
-    max_b = max(betweenness_scores.values()) if betweenness_scores else 1.0
-    max_pr = max(pagerank_scores.values()) if pagerank_scores else 1.0
-
-    node_metrics: dict[str, dict[str, Any]] = {}
-    top_bottlenecks: list[dict[str, Any]] = []
-
-    for node in sorted(G_di.nodes):
-        b = betweenness_scores.get(node, 0.0)
-        pr = pagerank_scores.get(node, 0.0)
-        in_amt = node_inflow.get(node, 0.0)
-        out_amt = node_outflow.get(node, 0.0)
-        resting = max(0.0, in_amt - out_amt)
-
-        norm_b = (b / max_b) if max_b > 0 else 0.0
-        norm_pr = (pr / max_pr) if max_pr > 0 else 0.0
-
-        in_cnt = len(node_in_txns.get(node, []))
-        out_cnt = len(node_out_txns.get(node, []))
-        fan_in_ratio = min(1.0, in_cnt / 4.0)
-
-        # Composite MuleScore calculation (0 to 100)
-        mule_score = min(
-            100.0,
-            round(
-                (0.40 * norm_b + 0.30 * norm_pr + 0.15 * fan_in_ratio + 0.15 * (1.0 if resting > 50000 else 0.0)) * 100,
-                1,
-            ),
-        )
-
-        is_bottleneck = (b >= 0.20 or mule_score >= 60.0 or in_cnt >= 2) and out_amt > 0
-
-        info = {
-            "account_id": node,
-            "mule_score": mule_score,
-            "betweenness_centrality": round(b, 4),
-            "pagerank": round(pr, 4),
-            "community_cluster_id": node_to_cluster.get(node, "CLUSTER-01"),
-            "is_bottleneck": is_bottleneck,
-            "total_inflow": in_amt,
-            "total_outflow": out_amt,
-            "resting_balance": resting,
-            "inflow_count": in_cnt,
-            "outflow_count": out_cnt,
-        }
-        node_metrics[node] = info
-
-        if is_bottleneck:
-            top_bottlenecks.append(info)
-
-    top_bottlenecks.sort(key=lambda x: (x["betweenness_centrality"], x["mule_score"]), reverse=True)
-
-    return {
-        "case_id": case_id,
-        "total_nodes": total_nodes,
-        "total_edges": total_edges,
-        "louvain_communities_count": len(communities),
-        "modularity_score": modularity_score,
-        "communities": community_objects,
-        "node_metrics": node_metrics,
-        "top_bottlenecks": top_bottlenecks,
-        "analyzed_at_iso": now_iso,
-    }
