@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from typing import List, Optional, Dict, Any
 from datetime import datetime, timezone
 from app.models import (
@@ -17,7 +17,12 @@ from app.services.emergency_broadcast import (
     SERVICE_AREAS_REGISTRY,
 )
 
+from app.security import Principal, require_principal_roles
+
 router = APIRouter(prefix="/api/advisory", tags=["Advisory"])
+
+_OFFICER_ROLES = ("officer", "supervisor", "commander", "command_officer", "admin")
+_SUPERVISOR_ROLES = ("supervisor", "commander", "command_officer", "admin")
 
 
 @router.get("/templates")
@@ -33,19 +38,19 @@ def get_service_areas():
 
 
 @router.post("/estimate-audience", response_model=PerimeterTargeting)
-def estimate_audience(payload: EstimateAudienceRequest):
+def estimate_audience(payload: EstimateAudienceRequest, principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES))):
     """Reverse-geocodes service area boundary or custom perimeter coordinates into audience demographics."""
     return default_broadcast_engine.estimate_audience(payload)
 
 
 @router.post("/create", response_model=AdvisoryResponse)
-def create_advisory(payload: AdvisoryCreate):
+def create_advisory(payload: AdvisoryCreate, principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES))):
     """Creates a new emergency advisory draft, evaluating commander guardrails."""
     return default_broadcast_engine.create_broadcast(payload)
 
 
 @router.get("/list", response_model=List[AdvisoryResponse])
-def list_advisories(status: Optional[str] = None):
+def list_advisories(status: Optional[str] = None, principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES))):
     """Lists all advisories in reverse chronological order, optionally filtered by status."""
     items = list(default_broadcast_engine.advisories.values())
     if status:
@@ -62,7 +67,7 @@ def get_active_portal_banner():
 
 
 @router.get("/{advisory_id}", response_model=AdvisoryResponse)
-def get_advisory(advisory_id: str):
+def get_advisory(advisory_id: str, principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES))):
     """Fetches full advisory details including geo-targeting and multi-channel telemetry."""
     if advisory_id not in default_broadcast_engine.advisories:
         raise HTTPException(status_code=404, detail="Advisory bulletin not found")
@@ -70,7 +75,7 @@ def get_advisory(advisory_id: str):
 
 
 @router.post("/{advisory_id}/authorize", response_model=AdvisoryResponse)
-def authorize_advisory(advisory_id: str, payload: AuthorizeBroadcastRequest):
+def authorize_advisory(advisory_id: str, payload: AuthorizeBroadcastRequest, principal: Principal = Depends(require_principal_roles(*_SUPERVISOR_ROLES))):
     """Executes commander dual-authorization sign-off."""
     if advisory_id not in default_broadcast_engine.advisories:
         raise HTTPException(status_code=404, detail="Advisory bulletin not found")
@@ -81,7 +86,7 @@ def authorize_advisory(advisory_id: str, payload: AuthorizeBroadcastRequest):
 
 
 @router.post("/{advisory_id}/dispatch", response_model=AdvisoryResponse)
-def dispatch_advisory(advisory_id: str):
+def dispatch_advisory(advisory_id: str, principal: Principal = Depends(require_principal_roles(*_SUPERVISOR_ROLES))):
     """Dispatches approved emergency siren across SMS, WhatsApp, Push & Portal Banner."""
     if advisory_id not in default_broadcast_engine.advisories:
         raise HTTPException(status_code=404, detail="Advisory bulletin not found")
@@ -92,7 +97,7 @@ def dispatch_advisory(advisory_id: str):
 
 
 @router.post("/vernacular-card")
-def generate_vernacular_card_endpoint(payload: Dict[str, Any]):
+def generate_vernacular_card_endpoint(payload: Dict[str, Any], principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES))):
     """Generate a localized vernacular scam alert card with helpline 1930 and printable SVG."""
     return generate_vernacular_alert_card(
         scam_category=str(payload.get("scam_category", "digital_arrest")),
@@ -101,7 +106,7 @@ def generate_vernacular_card_endpoint(payload: Dict[str, Any]):
 
 
 @router.patch("/{advisory_id}/status", response_model=AdvisoryResponse)
-def update_advisory_status(advisory_id: str, payload: AdvisoryStatusUpdate):
+def update_advisory_status(advisory_id: str, payload: AdvisoryStatusUpdate, principal: Principal = Depends(require_principal_roles(*_SUPERVISOR_ROLES))):
     """Updates advisory status (supports legacy workflow and direct transition)."""
     if advisory_id not in default_broadcast_engine.advisories:
         raise HTTPException(status_code=404, detail="Advisory bulletin not found")
@@ -127,7 +132,7 @@ def update_advisory_status(advisory_id: str, payload: AdvisoryStatusUpdate):
 
 
 @router.get("/{advisory_id}/telemetry", response_model=DeliveryTelemetry)
-def get_advisory_telemetry(advisory_id: str):
+def get_advisory_telemetry(advisory_id: str, principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES))):
     """Retrieves real-time delivery and acknowledgment telemetry."""
     if advisory_id not in default_broadcast_engine.advisories:
         raise HTTPException(status_code=404, detail="Advisory bulletin not found")
@@ -136,7 +141,7 @@ def get_advisory_telemetry(advisory_id: str):
 
 
 @router.post("/{advisory_id}/advance-telemetry", response_model=DeliveryTelemetry)
-def advance_advisory_telemetry(advisory_id: str, acks: int = Query(150, ge=1)):
+def advance_advisory_telemetry(advisory_id: str, acks: int = Query(150, ge=1), principal: Principal = Depends(require_principal_roles(*_SUPERVISOR_ROLES))):
     """Simulates live incoming acknowledgments and linked citizen reports."""
     if advisory_id not in default_broadcast_engine.advisories:
         raise HTTPException(status_code=404, detail="Advisory bulletin not found")

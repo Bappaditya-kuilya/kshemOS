@@ -125,6 +125,7 @@ def test_draft_advisories_never_sent_publicly(client):
             "target_audience": "citizens",
             "template_type": "tpl_digital_arrest",
         },
+        headers=SUP_HEADERS,
     )
     assert create_res.status_code == 200
     adv_id = create_res.json()["id"]
