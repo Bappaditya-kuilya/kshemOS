@@ -246,4 +246,6 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         response.headers["X-RateLimit-Remaining"] = str(decision.remaining)
         response.headers["X-RateLimit-Reset"] = str(decision.reset_seconds)
         return response
-\n\nrate_limit_telemetry = RateLimitTelemetry()\n
+
+
+rate_limit_telemetry = RateLimitTelemetry()
