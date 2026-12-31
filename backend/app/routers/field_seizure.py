@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import List, Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, Body, HTTPException, Query
 
 from app.models import (
     CentralIntakeVerificationRequest,
@@ -33,6 +33,9 @@ from app.models import (
     NfcTokenVerificationResponse,
     NfcVerifyTokenRequest,
 )
+from app.security import Principal, require_principal_roles
+
+_OFFICER_ROLES = ("officer", "supervisor", "commander", "command_officer", "admin")
 from app.services import field_seizure as service
 
 router = APIRouter(prefix="/api/field-seizure", tags=["Field Seizure Companion"])
@@ -62,13 +65,13 @@ def get_seizure_record(seizure_id: str):
 
 
 @router.post("/records", response_model=FieldSeizureRecord, status_code=201)
-def create_seizure_record(req: FieldSeizureCreateRequest):
+def create_seizure_record(principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES)), req: FieldSeizureCreateRequest = Body(...)):
     """Create a new seized device record on-scene with cryptographic genesis receipt."""
     return service.create_field_seizure_record(req)
 
 
 @router.post("/sync", response_model=FieldSeizureSyncResponse)
-def sync_offline_seizures(req: FieldSeizureSyncRequest):
+def sync_offline_seizures(principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES)), req: FieldSeizureSyncRequest = Body(...)):
     """
     Synchronizes offline-captured field seizure records with central Evidence Vault.
     Resolves conflicts via immutable timestamp order.
@@ -77,7 +80,7 @@ def sync_offline_seizures(req: FieldSeizureSyncRequest):
 
 
 @router.post("/verify-intake", response_model=FieldSeizureRecord)
-def verify_central_intake(req: CentralIntakeVerificationRequest):
+def verify_central_intake(principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES)), req: CentralIntakeVerificationRequest = Body(...)):
     """
     Performs physical central intake verification of a seized hardware evidence bag.
     Flags records where on-site capture hashes differ from central intake verification.
@@ -99,7 +102,7 @@ def get_seizure_stats():
 # ============================================================
 
 @router.post("/nfc/challenge", response_model=NfcTokenChallengeResponse)
-def issue_nfc_challenge(req: NfcTokenChallengeRequest):
+def issue_nfc_challenge(principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES)), req: NfcTokenChallengeRequest = Body(...)):
     """Issues a 128-bit dynamic AES-128 CMAC challenge nonce to an NFC hardware tag."""
     try:
         return service.issue_nfc_challenge(
@@ -112,7 +115,7 @@ def issue_nfc_challenge(req: NfcTokenChallengeRequest):
 
 
 @router.post("/nfc/seal", response_model=NfcSealTokenResponse)
-def seal_nfc_token(req: NfcSealTokenRequest):
+def seal_nfc_token(principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES)), req: NfcSealTokenRequest = Body(...)):
     """
     Cryptographically binds an NFC Hardware Token UID to an on-site evidence bag.
     Verifies AES-128 CMAC dynamic challenge-response against canonical genesis hash.
@@ -126,7 +129,7 @@ def seal_nfc_token(req: NfcSealTokenRequest):
 
 
 @router.post("/nfc/verify", response_model=NfcTokenVerificationResponse)
-def verify_nfc_token(req: NfcVerifyTokenRequest):
+def verify_nfc_token(principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES)), req: NfcVerifyTokenRequest = Body(...)):
     """
     Verifies physical presence of the bound NFC hardware tag via dynamic challenge-response.
     Flags evidence record with breach indicator if tag UID or signature mismatch occurs.
@@ -138,7 +141,7 @@ def verify_nfc_token(req: NfcVerifyTokenRequest):
 
 
 @router.post("/custody/handover", response_model=CustodyLedgerEvent, status_code=201)
-def record_custody_handover(req: CustodyHandoverRequest):
+def record_custody_handover(principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES)), req: CustodyHandoverRequest = Body(...)):
     """
     Appends an immutable, hash-linked physical custody handover entry to the ledger:
     Seizing Officer -> Malkhana Custodian -> Forensic Science Laboratory -> Court Production.
@@ -162,7 +165,7 @@ def get_custody_ledger(seizure_id: str):
 
 
 @router.post("/reset", response_model=dict)
-def reset_store():
+def reset_store(principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES))):
     """Reset the field seizure store to initial seed state."""
     service.reset_field_seizure_store()
     return {"status": "reset_successful"}
@@ -172,7 +175,7 @@ sync_crdt_router = APIRouter(prefix="/api/sync", tags=["Offline-First CRDT Sync"
 
 
 @sync_crdt_router.post("/crdt-merge")
-def crdt_merge_seizure_batch(payload: dict):
+def crdt_merge_seizure_batch(principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES)), payload: dict = Body(...)):
     """
     Reconcile offline field seizure batches using Last-Write-Wins (LWW)
     element sets keyed by (device_id, timestamp_ms).
