@@ -63,7 +63,7 @@ def claim_job(job_id, worker_id, lease_seconds=60):
         if job.status in {"completed", "failed"}:
             return None
 
-        if job.lease_expires_at and job.lease_expires_at > now:
+        if job.lease_expires_at and _as_utc(job.lease_expires_at) > now:
             return None
 
         job.worker_id = worker_id
@@ -99,7 +99,7 @@ def save_checkpoint(job_id, worker_id, fencing_token, checkpoint):
             or job.worker_id != worker_id
             or job.fencing_token != fencing_token
             or job.lease_expires_at is None
-            or job.lease_expires_at <= datetime.now(timezone.utc)
+            or _as_utc(job.lease_expires_at) <= datetime.now(timezone.utc)
         ):
             return False
 
@@ -241,6 +241,14 @@ class ScheduledTaskLockRecord(Base):
     updated_at = Column(DateTime(timezone=True), nullable=False)
 
 
+def _as_utc(value):
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
 def _lock_payload(lock):
     return {
         "task_name": lock.task_name,
@@ -318,7 +326,7 @@ def verify_task_lock(task_name, worker_id, owner_token, fencing_token):
             and lock.owner_token == owner_token
             and lock.fencing_token == fencing_token
             and lock.lease_expires_at is not None
-            and lock.lease_expires_at > now
+            and _as_utc(lock.lease_expires_at) > now
         )
 
 
