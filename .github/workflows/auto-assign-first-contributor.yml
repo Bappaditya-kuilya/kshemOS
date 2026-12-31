@@ -5,8 +5,6 @@ on:
     types: [opened]
   pull_request:
     types: [opened]
-  issue_comment:
-    types: [created]
   workflow_dispatch:
   schedule:
     - cron: "17 * * * *"
@@ -20,30 +18,31 @@ jobs:
   assign-contributor:
     runs-on: ubuntu-latest
     steps:
-      - name: Assign the eligible contributor
+      - name: Assign the item creator
         uses: actions/github-script@v7
         with:
           script: |
             const repoOwner = context.repo.owner.toLowerCase();
             const isBot = (login) =>
-              !login || login.endsWith('[bot]') || login === 'github-actions';
+              !login || login.endsWith('[bot]') || login.toLowerCase() === 'github-actions';
 
-            async function assignIfEligible(number, candidate, reason) {
-              if (isBot(candidate) || candidate.toLowerCase() === repoOwner) {
+            async function assignCreator(number, creator) {
+              if (isBot(creator) || creator.toLowerCase() === repoOwner) {
                 core.info(`Skipping bot or repository owner for #${number}.`);
                 return;
               }
 
-              const { data: current } = await github.rest.issues.get({
+              const { data: item } = await github.rest.issues.get({
                 ...context.repo,
                 issue_number: number
               });
 
-              if (current.state !== 'open') {
+              if (item.state !== 'open') {
                 core.info(`#${number} is not open; skipping.`);
                 return;
               }
-              if ((current.assignees || []).length > 0) {
+
+              if ((item.assignees || []).length > 0) {
                 core.info(`#${number} already has an assignee; preserving it.`);
                 return;
               }
@@ -51,29 +50,13 @@ jobs:
               await github.rest.issues.addAssignees({
                 ...context.repo,
                 issue_number: number,
-                assignees: [candidate]
+                assignees: [creator]
               });
 
-              const message = [
-                `@${candidate} has been automatically assigned because ${reason}.`,
-                '',
-                'I am temporarily unavailable on 29 and 30 December due to some unforeseen reasons. I apologise for the short notice and for any inconvenience this may cause. This automation is in place across both days to help prevent contributor assignments from being delayed while I am away.',
-                '',
-                'This workflow automatically assigns an unassigned issue or pull request to its human author when it is opened. It also checks existing open, unassigned issues and pull requests during its scheduled runs, including work created after this workflow was added. For an unassigned issue that receives a comment, the first eligible human commenter can be assigned. Existing assignees are always preserved, and bots and the repository owner are skipped.\n\nReviews, code checks, difficulty labels, and merging will be handled by me when I am available again after 30 December. Please do not treat automatic assignment as approval or a review; pending reviews, labels, and merges will wait until I return.',
-                '',
-                'I sincerely apologise for the inconvenience caused by my unavailability. Thank you for your patience, understanding, and contribution.'
-              ].join('\n');
-
-              await github.rest.issues.createComment({
-                ...context.repo,
-                issue_number: number,
-                body: message
-              });
-              core.info(`Assigned ${candidate} to #${number}.`);
+              core.info(`Assigned creator @${creator} to #${number}.`);
             }
 
-            // Scheduled/manual reconciliation catches open work whose original
-            // opened event was missed, including issues created after this file.
+            // Reconcile existing open, unassigned issues and pull requests.
             if (context.eventName === 'schedule' || context.eventName === 'workflow_dispatch') {
               const openIssues = await github.paginate(github.rest.issues.listForRepo, {
                 ...context.repo,
@@ -82,12 +65,9 @@ jobs:
               });
 
               for (const item of openIssues) {
-                if (item.pull_request) continue;
-                if ((item.assignees || []).length > 0) continue;
-                const author = item.user?.login;
-                if (!isBot(author) && author.toLowerCase() !== repoOwner) {
-                  await assignIfEligible(item.number, author, 'the contributor opened this issue');
-                }
+                if (item.pull_request || (item.assignees || []).length > 0) continue;
+                const creator = item.user?.login;
+                if (creator) await assignCreator(item.number, creator);
               }
 
               const openPulls = await github.paginate(github.rest.pulls.list, {
@@ -98,36 +78,19 @@ jobs:
 
               for (const pull of openPulls) {
                 if ((pull.assignees || []).length > 0) continue;
-                const author = pull.user?.login;
-                if (!isBot(author) && author.toLowerCase() !== repoOwner) {
-                  await assignIfEligible(pull.number, author, 'the contributor opened this pull request');
-                }
+                const creator = pull.user?.login;
+                if (creator) await assignCreator(pull.number, creator);
               }
               return;
             }
 
-            const issue = context.payload.issue || context.payload.pull_request;
-            if (!issue) {
-              core.info('No issue or pull request payload; skipping.');
+            // On creation, assign the human who opened the issue or PR.
+            const item = context.payload.issue || context.payload.pull_request;
+            const creator = item?.user?.login;
+
+            if (!item || !creator) {
+              core.info('No issue or pull request creator found; skipping.');
               return;
             }
 
-            let candidate = null;
-            let reason = '';
-
-            if (context.eventName === 'issues' || context.eventName === 'pull_request') {
-              candidate = issue.user?.login;
-              reason = context.eventName === 'issues'
-                ? 'the contributor opened the issue'
-                : 'the contributor opened the pull request';
-            } else if (context.eventName === 'issue_comment') {
-              // Works for older and newer issues, regardless of who opened them.
-              candidate = context.payload.comment?.user?.login;
-              reason = 'the contributor was the first eligible human commenter on an unassigned issue';
-            }
-
-            if (!candidate) {
-              core.info('No eligible contributor found; skipping.');
-              return;
-            }
-            await assignIfEligible(issue.number, candidate, reason);
+            await assignCreator(item.number, creator);
