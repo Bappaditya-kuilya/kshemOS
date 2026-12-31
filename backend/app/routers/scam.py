@@ -1,5 +1,5 @@
 from typing import Any, Dict, Optional
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.models import (
@@ -18,11 +18,15 @@ from app.services.scam_detection import (
 )
 from app.services.scam_streaming import default_streaming_scorer
 
+from app.security import Principal, require_principal_roles
+
 router = APIRouter(prefix="/api/scam", tags=["Digital Arrest Agent"])
+
+_OFFICER_ROLES = ("officer", "supervisor", "commander", "command_officer", "admin")
 
 
 @router.post("/analyze", response_model=ScamAnalyzeResponse)
-def analyze(payload: ScamAnalyzeRequest):
+def analyze(payload: ScamAnalyzeRequest, principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES))):
     result = analyze_transcript(
         transcript=payload.transcript,
         caller_claims_to_be=payload.caller_claims_to_be,
@@ -33,13 +37,13 @@ def analyze(payload: ScamAnalyzeRequest):
 
 
 @router.get("/models")
-def get_models():
+def get_models(principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES))):
     """Retrieve active risk model configuration, available versions, and thresholds."""
     return get_model_config()
 
 
 @router.post("/models/config")
-def update_configuration(payload: ModelConfigUpdateRequest):
+def update_configuration(payload: ModelConfigUpdateRequest, principal: Principal = Depends(require_principal_roles("admin"))):
     """Update active model version, detection thresholds, or fallback behavior."""
     try:
         thresh = (payload.thresholds.model_dump(exclude_unset=True, exclude_none=True) if payload.thresholds else None)
@@ -53,7 +57,7 @@ def update_configuration(payload: ModelConfigUpdateRequest):
 
 
 @router.post("/models/rollback")
-def rollback(payload: ModelRollbackRequest):
+def rollback(payload: ModelRollbackRequest, principal: Principal = Depends(require_principal_roles("admin"))):
     """Roll back active model version to baseline or designated target version."""
     try:
         return rollback_model(
@@ -65,7 +69,7 @@ def rollback(payload: ModelRollbackRequest):
 
 
 @router.post("/benchmark", response_model=BenchmarkEvaluationResponse)
-def run_benchmark(payload: Optional[Dict[str, Any]] = None):
+def run_benchmark(payload: Optional[Dict[str, Any]] = None, principal: Principal = Depends(require_principal_roles("admin"))):
     """Run full evaluation against labeled scam & benign benchmark cases."""
     version = payload.get("model_version") if payload else None
     return evaluate_benchmark(model_version=version)
@@ -85,7 +89,7 @@ class StreamChunkRequest(BaseModel):
 
 
 @router.post("/stream/{session_id}/init")
-def init_stream_session(session_id: str, payload: StreamInitRequest = StreamInitRequest()):
+def init_stream_session(session_id: str, payload: StreamInitRequest = StreamInitRequest(), principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES))):
     """Initialize a session-scoped sliding-window scam scoring session."""
     try:
         return default_streaming_scorer.create_session(
@@ -101,7 +105,7 @@ def init_stream_session(session_id: str, payload: StreamInitRequest = StreamInit
 
 
 @router.post("/stream/{session_id}/chunk")
-def submit_stream_chunk(session_id: str, payload: StreamChunkRequest):
+def submit_stream_chunk(session_id: str, payload: StreamChunkRequest, principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES))):
     """Submit a transcript chunk to an active streaming scoring session."""
     try:
         return default_streaming_scorer.submit_chunk(
@@ -116,7 +120,7 @@ def submit_stream_chunk(session_id: str, payload: StreamChunkRequest):
 
 
 @router.get("/stream/{session_id}/status")
-def get_stream_status(session_id: str):
+def get_stream_status(session_id: str, principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES))):
     """Retrieve current cumulative risk and flagged phrases for a streaming session."""
     try:
         return default_streaming_scorer.get_status(session_id)
@@ -125,7 +129,7 @@ def get_stream_status(session_id: str):
 
 
 @router.post("/stream/{session_id}/finalize")
-def finalize_stream_session(session_id: str):
+def finalize_stream_session(session_id: str, principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES))):
     """Flush remaining buffered tokens and finalize a streaming session."""
     try:
         return default_streaming_scorer.finalize_session(session_id)

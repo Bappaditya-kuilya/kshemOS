@@ -63,6 +63,11 @@ def test_session_isolation_and_invalid_config():
 def test_streaming_api_endpoints():
     app = FastAPI()
     app.include_router(scam_router)
+    from app.security import Principal, get_current_principal
+
+    app.dependency_overrides[get_current_principal] = lambda: Principal(
+        role="officer", subject="OFF-STREAM", officer_id="OFF-STREAM"
+    )
     client = TestClient(app)
 
     init_res = client.post("/api/scam/stream/api-sess-1/init", json={"window_size": 5, "overlap": 2})

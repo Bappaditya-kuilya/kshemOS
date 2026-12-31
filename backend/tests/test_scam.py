@@ -9,6 +9,16 @@ from app.routers.scam import router
 test_app = FastAPI()
 test_app.include_router(router)
 
+from app.security import Principal, get_current_principal
+
+test_app.dependency_overrides[get_current_principal] = lambda: Principal(
+    role="officer", subject="OFF-TEST", officer_id="OFF-TEST"
+)
+# Admin override for model-config/rollback/benchmark tests in this module.
+test_app.dependency_overrides[get_current_principal] = lambda: Principal(
+    role="admin", subject="ADM-TEST", officer_id="ADM-TEST"
+)
+
 client = TestClient(test_app)
 
 API_PATH = "/api/scam/analyze"
