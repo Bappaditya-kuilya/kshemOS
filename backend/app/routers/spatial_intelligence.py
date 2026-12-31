@@ -4,7 +4,7 @@ FastAPI Router for Real-Time Threat Heatmap & Predictive Spatial Intelligence.
 from __future__ import annotations
 
 from typing import Any, Optional
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.models import (
     CitizenMicroAdvisoryRequest,
@@ -19,7 +19,11 @@ from app.models import (
 from app.services import spatial_intelligence as service
 from app.services.spatial_kde_patrol import estimate_hotspot_kde_and_patrol
 
+from app.security import Principal, require_principal_roles
+
 router = APIRouter(prefix="/api/spatial", tags=["Predictive Spatial Intelligence & Threat Heatmap"])
+
+_OFFICER_ROLES = ("officer", "supervisor", "commander", "command_officer", "admin")
 
 
 @router.get("/heatmap", response_model=ThreatHeatmapResponse)
@@ -56,13 +60,13 @@ def list_financial_pois():
 
 
 @router.post("/incidents", status_code=201)
-def add_spatial_incident(payload: dict[str, Any]):
+def add_spatial_incident(payload: dict[str, Any], principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES))):
     """Ingest a confirmed citizen report or fraud event into the spatial engine."""
     return service.add_spatial_incident(payload)
 
 
 @router.post("/micro-advisory", response_model=CitizenMicroAdvisoryResponse)
-def get_citizen_micro_advisory(req: CitizenMicroAdvisoryRequest):
+def get_citizen_micro_advisory(req: CitizenMicroAdvisoryRequest, principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES))):
     """Evaluate dynamic localized threat score and safety guidance for a citizen location."""
     return service.evaluate_citizen_micro_advisory(req.lat, req.lng)
 
@@ -77,7 +81,7 @@ def query_citizen_micro_advisory(
 
 
 @router.post("/kde-patrol")
-def compute_kde_patrol_ranking(payload: dict[str, Any]):
+def compute_kde_patrol_ranking(payload: dict[str, Any], principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES))):
     """Compute deterministic time-decayed grid KDE scores and priority patrol ranking."""
     try:
         return estimate_hotspot_kde_and_patrol(

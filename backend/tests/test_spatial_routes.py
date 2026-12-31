@@ -9,11 +9,21 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.security import Principal, get_current_principal
 
 
 @pytest.fixture
 def client():
     return TestClient(app)
+
+
+@pytest.fixture(autouse=True)
+def _officer_principal():
+    app.dependency_overrides[get_current_principal] = lambda: Principal(
+        role="officer", subject="OFF-TEST", officer_id="OFF-TEST"
+    )
+    yield
+    app.dependency_overrides.clear()
 
 
 def test_spatial_heatmap_route(client):
