@@ -1,5 +1,5 @@
 from typing import Optional
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.models import (
@@ -13,6 +13,11 @@ from app.services import geofence
 from app.services.geofence_surge import NODAL_STATION_ROUTES, detect_geofence_surges
 
 router = APIRouter(prefix="/api/geofence", tags=["Geofencing & Tactical Map"])
+
+from app.security import Principal, require_principal_roles
+
+_OFFICER_ROLES = ("officer", "supervisor", "commander", "command_officer", "admin")
+_SUPERVISOR_ROLES = ("supervisor", "commander", "command_officer", "admin")
 
 
 class SurgeObservationInput(BaseModel):
@@ -34,17 +39,17 @@ class SurgeEvaluateRequest(BaseModel):
 # ---------- Boundaries ----------
 
 @router.get("/boundaries", response_model=list[GeofenceBoundary])
-def list_boundaries():
+def list_boundaries(principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES))):
     return geofence.get_all_boundaries()
 
 
 @router.post("/boundaries", response_model=GeofenceBoundary, status_code=201)
-def create_boundary(payload: GeofenceBoundary):
+def create_boundary(payload: GeofenceBoundary, principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES))):
     return geofence.create_boundary(payload.model_dump())
 
 
 @router.put("/boundaries/{boundary_id}", response_model=GeofenceBoundary)
-def update_boundary(boundary_id: str, payload: dict):
+def update_boundary(boundary_id: str, payload: dict, principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES))):
     updated = geofence.update_boundary(boundary_id, payload)
     if not updated:
         raise HTTPException(status_code=404, detail="Boundary not found")
@@ -52,7 +57,7 @@ def update_boundary(boundary_id: str, payload: dict):
 
 
 @router.delete("/boundaries/{boundary_id}", status_code=204)
-def delete_boundary(boundary_id: str):
+def delete_boundary(boundary_id: str, principal: Principal = Depends(require_principal_roles(*_SUPERVISOR_ROLES))):
     if not geofence.delete_boundary(boundary_id):
         raise HTTPException(status_code=404, detail="Boundary not found")
     return None
@@ -61,17 +66,17 @@ def delete_boundary(boundary_id: str):
 # ---------- Rules ----------
 
 @router.get("/rules", response_model=list[GeofenceRule])
-def list_rules():
+def list_rules(principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES))):
     return geofence.get_all_rules()
 
 
 @router.post("/rules", response_model=GeofenceRule, status_code=201)
-def create_rule(payload: GeofenceRule):
+def create_rule(payload: GeofenceRule, principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES))):
     return geofence.create_rule(payload.model_dump())
 
 
 @router.put("/rules/{rule_id}", response_model=GeofenceRule)
-def update_rule(rule_id: str, payload: dict):
+def update_rule(rule_id: str, payload: dict, principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES))):
     updated = geofence.update_rule(rule_id, payload)
     if not updated:
         raise HTTPException(status_code=404, detail="Rule not found")
@@ -79,7 +84,7 @@ def update_rule(rule_id: str, payload: dict):
 
 
 @router.delete("/rules/{rule_id}", status_code=204)
-def delete_rule(rule_id: str):
+def delete_rule(rule_id: str, principal: Principal = Depends(require_principal_roles(*_SUPERVISOR_ROLES))):
     if not geofence.delete_rule(rule_id):
         raise HTTPException(status_code=404, detail="Rule not found")
     return None
@@ -92,6 +97,7 @@ def list_alerts(
     severity: Optional[str] = None,
     event_type: Optional[str] = None,
     acknowledged: Optional[bool] = None,
+    principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES)),
 ):
     sev = severity if isinstance(severity, str) else None
     evt = event_type if isinstance(event_type, str) else None
@@ -104,14 +110,14 @@ def list_alerts(
 
 
 @router.post("/alerts/{alert_id}/acknowledge", response_model=dict)
-def acknowledge_alert(alert_id: str):
+def acknowledge_alert(alert_id: str, principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES))):
     if not geofence.acknowledge_alert(alert_id):
         raise HTTPException(status_code=404, detail="Alert not found")
     return {"id": alert_id, "acknowledged": True}
 
 
 @router.delete("/alerts", response_model=dict)
-def clear_alerts():
+def clear_alerts(principal: Principal = Depends(require_principal_roles(*_SUPERVISOR_ROLES))):
     count = geofence.clear_alerts()
     return {"cleared_count": count}
 
@@ -119,7 +125,7 @@ def clear_alerts():
 # ---------- Telemetry / Location Ping ----------
 
 @router.post("/ping", response_model=LocationPingResponse)
-def location_ping(payload: LocationPingRequest):
+def location_ping(payload: LocationPingRequest, principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES))):
     """Update location for a tracked field unit and evaluate geofence events."""
     return geofence.process_location_ping(
         entity_id=payload.entity_id,
@@ -131,13 +137,13 @@ def location_ping(payload: LocationPingRequest):
 
 
 @router.get("/nodal-routes")
-def list_nodal_station_routes():
+def list_nodal_station_routes(principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES))):
     """Return deterministic geofence-zone to nodal-station escalation routing table."""
     return {"routes": NODAL_STATION_ROUTES}
 
 
 @router.post("/surges/evaluate")
-def evaluate_geofence_surges(payload: SurgeEvaluateRequest):
+def evaluate_geofence_surges(payload: SurgeEvaluateRequest, principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES))):
     """Detect incident surges against rolling baselines and assign nodal station escalations."""
     try:
         return detect_geofence_surges(
