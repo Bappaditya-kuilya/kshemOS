@@ -1751,7 +1751,8 @@ export async function getCustodyLedgerApi(seizureId, requestOptions = {}) {
 // ======================================================
 
 export async function verifySmsHeaderApi(payload = {}, requestOptions = {}) {
-  const response = await fetchWithTimeout(`${BASE_URL.replace(/\/+$/, '')}/api/sms-verifier/verify`, {
+  const fetch = fetchWithTimeout;
+  const response = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/sms-verifier/verify`, {
     ...requestOptions,
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
