@@ -14,7 +14,7 @@ from app.services.persistence import Base
 class NotificationDeliveryRow(Base):
     __tablename__ = "notification_deliveries"
     __table_args__ = (
-        UniqueConstraint("tenant_id", "idempotency_key", name="uq_notif_tenant_idem"),
+        UniqueConstraint("tenant_id", "recipient_id", "idempotency_key", name="uq_notif_tenant_recipient_idem"),
         Index("ix_notif_tenant_recipient", "tenant_id", "recipient_id", "status"),
         Index("ix_notif_lease", "status", "lease_expires_at"),
     )
