@@ -8,6 +8,9 @@ import pytest
 from app.services import jurisdiction as service
 from app.services import incidents as incident_service
 from app.routers import jurisdiction as router
+from app.security import Principal
+
+_SUP = Principal(role="supervisor", subject="OFF-SUPERVISOR-01", officer_id="OFF-SUPERVISOR-01")
 from app.routers.jurisdiction import (
     DispatchEvaluationRequest,
     ReviewProposalRequest,
@@ -151,7 +154,7 @@ def test_change_proposal_approval_and_rejection():
         decision="approved",
         reviewer_notes="Approved following perimeter reassignment to adjacent sector.",
     )
-    rev_res = router.review_proposal(prop_id, review_req)
+    rev_res = router.review_proposal(prop_id, review_req, principal=_SUP)
     assert rev_res["proposal"]["status"] == "approved"
     assert rev_res["applied_entity"]["radius_km"] == 2.0
 
@@ -173,6 +176,7 @@ def test_change_proposal_approval_and_rejection():
             decision="rejected",
             reviewer_notes="Rejected: Leaves major commercial sectors uncovered.",
         ),
+        principal=_SUP,
     )
     assert rev_res2["proposal"]["status"] == "rejected"
     # Service area radius remains 2.0 (from first approval)
@@ -276,6 +280,7 @@ def test_snapshots_audit_and_rollback():
     restore_res = router.restore_snapshot(
         baseline_id,
         RestoreSnapshotRequest(restored_by="OFF-SUPERVISOR-AUDIT"),
+        principal=_SUP,
     )
     assert restore_res["status"] == "restored"
     assert restore_res["restored_snapshot_id"] == baseline_id

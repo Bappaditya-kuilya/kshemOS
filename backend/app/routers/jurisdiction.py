@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from typing import Any, Optional
-from fastapi import APIRouter, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
 from app.models import (
@@ -14,7 +14,17 @@ from app.models import (
 )
 from app.services import jurisdiction as jurisdiction_service
 
-router = APIRouter(prefix="/api/jurisdiction", tags=["Jurisdiction & Zone Configuration"])
+from app.security import Principal, require_principal_roles
+
+router = APIRouter(
+    prefix="/api/jurisdiction",
+    tags=["Jurisdiction & Zone Configuration"],
+    dependencies=[
+        Depends(require_principal_roles(
+            "officer", "supervisor", "commander", "command_officer", "admin"
+        ))
+    ],
+)
 
 
 class DispatchEvaluationRequest(BaseModel):
@@ -141,12 +151,18 @@ def list_proposals(status: Optional[str] = None):
 
 
 @router.post("/proposals/{proposal_id}/review")
-def review_proposal(proposal_id: str, req: ReviewProposalRequest):
+def review_proposal(
+    proposal_id: str,
+    req: ReviewProposalRequest,
+    principal: Principal = Depends(require_principal_roles(
+        "supervisor", "commander", "command_officer", "admin"
+    )),
+):
     if req.decision not in ("approved", "rejected"):
         raise HTTPException(status_code=400, detail="Decision must be 'approved' or 'rejected'")
     res = jurisdiction_service.review_change_proposal(
         proposal_id=proposal_id,
-        reviewer_code=req.reviewer_code,
+        reviewer_code=principal.officer_id or principal.subject,
         decision=req.decision,
         reviewer_notes=req.reviewer_notes,
     )
@@ -182,8 +198,14 @@ def get_snapshot(snapshot_id: str):
 
 
 @router.post("/snapshots/{snapshot_id}/restore")
-def restore_snapshot(snapshot_id: str, req: Optional[RestoreSnapshotRequest] = None):
-    restored_by = req.restored_by if req else "OFFICER"
+def restore_snapshot(
+    snapshot_id: str,
+    req: Optional[RestoreSnapshotRequest] = None,
+    principal: Principal = Depends(require_principal_roles(
+        "supervisor", "commander", "command_officer", "admin"
+    )),
+):
+    restored_by = principal.officer_id or principal.subject
     new_snap = jurisdiction_service.restore_snapshot(snapshot_id, restored_by=restored_by)
     if not new_snap:
         raise HTTPException(status_code=404, detail="Snapshot not found")
