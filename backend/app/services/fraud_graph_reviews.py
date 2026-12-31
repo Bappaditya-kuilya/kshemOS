@@ -20,6 +20,11 @@ from typing import Any
 from app.services.fraud_graph import get_graph_snapshot
 
 
+def get_graph():
+    """Compatibility seam for callers and tests that inject a graph snapshot."""
+    return get_graph_snapshot()
+
+
 GENESIS_HASH = "0" * 64
 
 _EVENT_HASH_FIELDS = (
@@ -70,7 +75,7 @@ def _validate_analyst_id(analyst_id: str) -> str:
 
 def _get_edge_metadata(edge_id: str) -> dict[str, Any]:
     """Find a graph edge using its stable edge ID."""
-    graph = get_graph_snapshot()
+    graph = get_graph()
 
     matches = [
         dict(data)
