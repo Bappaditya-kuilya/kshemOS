@@ -1,4 +1,9 @@
+import itertools
 import networkx as nx
+
+# Bound all-simple-paths enumeration to prevent exponential DoS (see #1483).
+MAX_PATHS = 12
+MAX_GRAPH_NODES = 500
 
 SEED_TRANSACTIONS = [
     {
@@ -166,6 +171,7 @@ def trace_money_trail(
 
     bounded_hops = max(1, min(8, int(max_hops)))
     raw_paths: list[list[str]] = []
+    graph_too_large = graph.number_of_nodes() > MAX_GRAPH_NODES
 
     if target_account and target_account.strip():
         dst = target_account.strip().upper()
@@ -175,10 +181,17 @@ def trace_money_trail(
             raise ValueError(f"No directed fund trail from {src} to {dst}")
 
         fastest_path = nx.shortest_path(graph, source=src, target=dst, weight="weight")
-        all_paths = list(
-            nx.all_simple_paths(graph, source=src, target=dst, cutoff=bounded_hops)
-        )
-        raw_paths = [fastest_path] + [p for p in all_paths if p != fastest_path]
+        if graph_too_large:
+            raw_paths = [fastest_path]
+        else:
+            # Bound enumeration at generation time (islice) instead of expanding
+            # the (factorial) all_simple_paths and only slicing afterwards.
+            bounded_simple = itertools.islice(
+                nx.shortest_simple_paths(graph, src, dst), MAX_PATHS
+            )
+            raw_paths = [fastest_path] + [
+                p for p in bounded_simple if p != fastest_path
+            ]
     else:
         descendants = nx.descendants(graph, src)
         sink_nodes = [
@@ -190,17 +203,24 @@ def trace_money_trail(
         if not sink_nodes:
             sink_nodes = list(descendants)
 
-        for sink in sink_nodes:
-            for path in nx.all_simple_paths(
-                graph, source=src, target=sink, cutoff=bounded_hops
-            ):
-                raw_paths.append(path)
+        if graph_too_large:
+            raw_paths = []
+        else:
+            for sink in sink_nodes:
+                for path in nx.all_simple_paths(
+                    graph, source=src, target=sink, cutoff=bounded_hops
+                ):
+                    raw_paths.append(path)
+                    if len(raw_paths) >= MAX_PATHS:
+                        break
+                if len(raw_paths) >= MAX_PATHS:
+                    break
 
     traced_paths = []
     sub_nodes: set[str] = {src}
     sub_edges_map: dict[str, dict] = {}
 
-    for idx, nodes_seq in enumerate(raw_paths[:12], start=1):
+    for idx, nodes_seq in enumerate(raw_paths[:MAX_PATHS], start=1):
         hops = []
         total_latency = 0
         min_amount = float("inf")
