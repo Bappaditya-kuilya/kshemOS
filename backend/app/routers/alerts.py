@@ -1,11 +1,16 @@
-from fastapi import APIRouter, HTTPException, Header
+from fastapi import APIRouter, Depends, HTTPException, Header
 from typing import List, Optional
 from datetime import datetime, timedelta
 import hashlib
 import uuid
 from app.models import AlertDispatchPayload, AlertAckRequest, AlertDispatchResponse, AlertRoutingAuditEntry
 
+from app.security import Principal, require_principal_roles
+
 router = APIRouter(prefix="/api/alerts", tags=["Alert Dispatch System"])
+
+_OFFICER_ROLES = ("officer", "supervisor", "commander", "command_officer", "admin")
+_SUPERVISOR_ROLES = ("supervisor", "commander", "command_officer", "admin")
 
 # In-memory stores for active alerts, audit logs, and suppression hashes
 alert_store = {}
@@ -19,7 +24,7 @@ def generate_suppression_hash(payload: AlertDispatchPayload) -> str:
     return hashlib.sha256(raw_key.encode()).hexdigest()[:16]
 
 @router.post("/dispatch", response_model=AlertDispatchResponse)
-def dispatch_alert(payload: AlertDispatchPayload):
+def dispatch_alert(payload: AlertDispatchPayload, principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES))):
     now_dt = datetime.utcnow()
     now_str = now_dt.isoformat()
     supp_hash = generate_suppression_hash(payload)
@@ -75,7 +80,7 @@ def dispatch_alert(payload: AlertDispatchPayload):
     return record
 
 @router.post("/acknowledge", response_model=dict)
-def acknowledge_alert(payload: AlertAckRequest):
+def acknowledge_alert(payload: AlertAckRequest, principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES))):
     if payload.alert_id not in alert_store:
         raise HTTPException(status_code=404, detail="Alert ID not found")
 
@@ -103,5 +108,5 @@ def acknowledge_alert(payload: AlertAckRequest):
     }
 
 @router.get("/audit-log", response_model=List[AlertRoutingAuditEntry])
-def get_alert_audit_logs():
+def get_alert_audit_logs(principal: Principal = Depends(require_principal_roles(*_SUPERVISOR_ROLES))):
     return audit_logs
