@@ -167,9 +167,11 @@ def list_unmask_requests_endpoint(
 ):
     """List only unmask requests within the authenticated user's scope."""
 
+    safe_case_id = case_id if isinstance(case_id, str) else None
+    safe_status = request_status if isinstance(request_status, str) else None
     records = dpdp_service.list_unmask_requests(
-        case_id=case_id,
-        status=request_status,
+        case_id=safe_case_id,
+        status=safe_status,
     )
 
     if principal.role == "admin":
