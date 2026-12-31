@@ -329,6 +329,7 @@ def inspect_upi_uri(raw_uri: str) -> dict:
     )
 
     return {
+        "vpa": pa,
         "raw_uri": raw_uri.strip(),
         "action_type": action_type,
         "verdict": verdict,
