@@ -361,6 +361,7 @@ class NotificationDeliveryService:
                         NotificationDeliveryRow.lease_owner == row.lease_owner,
                     )
                 )
+                .execution_options(synchronize_session=False)
                 .values(
                     status="queued",
                     lease_owner=None,
