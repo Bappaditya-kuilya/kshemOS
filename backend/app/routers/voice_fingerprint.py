@@ -6,7 +6,7 @@ Prefix: /api/voice-fingerprint
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, HTTPException, Path, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
 
 from app.models import (
     VoiceprintFeatureExtractRequest,
@@ -15,13 +15,17 @@ from app.models import (
     VoiceprintMatchResponse,
     VoiceClusterNodeResponse,
 )
+from app.security import Principal, get_current_principal
 from app.services import voice_fingerprint
 
 router = APIRouter(prefix="/api/voice-fingerprint", tags=["Acoustic Syndicate Voiceprint Fingerprinting"])
 
 
 @router.post("/extract", response_model=VoiceprintFeatureExtractResponse)
-def extract_voiceprint_features_endpoint(payload: VoiceprintFeatureExtractRequest):
+def extract_voiceprint_features_endpoint(
+    payload: VoiceprintFeatureExtractRequest,
+    principal: Principal = Depends(get_current_principal),
+):
     """
     Extracts a 128-dimensional unit-normalized acoustic embedding from speech audio
     using mel-filterbanks, spectral moments, F0 pitch jitter/shimmer, and formant ratios.
@@ -46,7 +50,10 @@ def extract_voiceprint_features_endpoint(payload: VoiceprintFeatureExtractReques
 
 
 @router.post("/match", response_model=VoiceprintMatchResponse)
-def match_voiceprint_endpoint(payload: VoiceprintMatchRequest):
+def match_voiceprint_endpoint(
+    payload: VoiceprintMatchRequest,
+    principal: Principal = Depends(get_current_principal),
+):
     """
     Matches a caller's 128-dimensional acoustic embedding against the vector index
     using Cosine Similarity:
