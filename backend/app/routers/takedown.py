@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException, Path
+from fastapi import APIRouter, Depends, HTTPException, Path
 
 from app.models import (
     BrandHomoglyphDetection,
@@ -28,11 +28,16 @@ from app.services.takedown_evidence_sla import (
     evaluate_takedown_sla,
 )
 
+from app.security import Principal, require_principal_roles
+
 router = APIRouter(prefix="/api/takedown", tags=["Abuse Takedown Notice Generator"])
+
+_OFFICER_ROLES = ("officer", "supervisor", "commander", "command_officer", "admin")
+_SUPERVISOR_ROLES = ("supervisor", "commander", "command_officer", "admin")
 
 
 @router.post("/generate", response_model=TakedownNoticeRecord)
-def generate_takedown_notice_endpoint(payload: TakedownNoticeRequest):
+def generate_takedown_notice_endpoint(payload: TakedownNoticeRequest, principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES))):
     """
     Resolves DNS/WHOIS records, correlates hosting providers and registrars,
     formats an RFC-compliant takedown notice with certified CERT-In references,
@@ -45,7 +50,7 @@ def generate_takedown_notice_endpoint(payload: TakedownNoticeRequest):
 
 
 @router.get("/notices", response_model=List[TakedownNoticeRecord])
-def list_takedown_notices_endpoint(
+def list_takedown_notices_endpoint(principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES)),
     status: Optional[str] = None,
     limit: int = 50,
 ):
@@ -56,7 +61,7 @@ def list_takedown_notices_endpoint(
 
 
 @router.get("/notices/{notice_id}", response_model=TakedownNoticeRecord)
-def get_takedown_notice_endpoint(
+def get_takedown_notice_endpoint(principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES)),
     notice_id: str = Path(..., description="Unique notice identifier e.g. ABUSE-2026-1001"),
 ):
     """
@@ -69,7 +74,7 @@ def get_takedown_notice_endpoint(
 
 
 @router.post("/notices/{notice_id}/status", response_model=TakedownNoticeRecord)
-def update_takedown_status_endpoint(
+def update_takedown_status_endpoint(principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES)),
     notice_id: str = Path(..., description="Takedown notice identifier"),
     payload: TakedownNoticeStatusUpdateRequest = ...,
 ):
@@ -83,7 +88,7 @@ def update_takedown_status_endpoint(
 
 
 @router.post("/notices/{notice_id}/check-dns")
-def check_domain_dns_endpoint(
+def check_domain_dns_endpoint(principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES)),
     notice_id: str = Path(..., description="Takedown notice identifier"),
 ):
     """
@@ -98,7 +103,7 @@ def check_domain_dns_endpoint(
 
 @router.post("/{notice_id}/dispatch-api")
 @router.post("/notices/{notice_id}/dispatch-api")
-def dispatch_takedown_api_endpoint(
+def dispatch_takedown_api_endpoint(principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES)),
     notice_id: str = Path(..., description="Takedown notice identifier e.g. ABUSE-2026-1001"),
 ):
     """
@@ -113,7 +118,7 @@ def dispatch_takedown_api_endpoint(
 
 
 @router.post("/poll-all")
-def poll_all_takedowns_endpoint():
+def poll_all_takedowns_endpoint(principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES))):
     """
     Triggers an automated polling sweep across all active takedown notices,
     probing HTTP 404/403/NXDOMAIN states and updating suspended domains.
@@ -122,7 +127,7 @@ def poll_all_takedowns_endpoint():
 
 
 @router.get("/stats", response_model=TakedownStatsResponse)
-def get_takedown_stats_endpoint():
+def get_takedown_stats_endpoint(principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES))):
     """
     Aggregated operational statistics: total notices dispatched, active under review,
     domains suspended, SLA breaches, and offline domains detected.
@@ -135,7 +140,7 @@ def get_takedown_stats_endpoint():
 # =============================================================================
 
 @router.get("/radar/live-feed", response_model=List[BrandHomoglyphDetection])
-def get_radar_live_feed_endpoint():
+def get_radar_live_feed_endpoint(principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES))):
     """
     Returns live feed of Certificate Transparency (CT) log detections flagged
     for high Damerau-Levenshtein proximity, homoglyph substitutions, or combosquatting
@@ -145,7 +150,7 @@ def get_radar_live_feed_endpoint():
 
 
 @router.post("/radar/ingest-ct-entry", response_model=Optional[BrandHomoglyphDetection])
-def ingest_ct_log_entry_endpoint(payload: CtLogIngestRequest):
+def ingest_ct_log_entry_endpoint(payload: CtLogIngestRequest, principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES))):
     """
     Simulates or receives an inbound Certificate Transparency log certificate entry.
     Flags suspicious domains, calculates proximity metrics, and triggers headless scraping.
@@ -161,7 +166,7 @@ def ingest_ct_log_entry_endpoint(payload: CtLogIngestRequest):
 
 
 @router.post("/radar/scrape-domain", response_model=PhishingScrapeResult)
-def scrape_phishing_domain_endpoint(payload: DomainScrapeRequest):
+def scrape_phishing_domain_endpoint(payload: DomainScrapeRequest, principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES))):
     """
     Triggers automated headless crawler to inspect a phishing domain:
     - Takes forensic full-page DOM evidence screenshot.
@@ -179,7 +184,7 @@ def scrape_phishing_domain_endpoint(payload: DomainScrapeRequest):
 
 
 @router.post("/radar/one-tap-takedown", response_model=OneTapTakedownRequisitionResponse)
-def one_tap_takedown_endpoint(payload: OneTapTakedownRequisitionRequest):
+def one_tap_takedown_endpoint(payload: OneTapTakedownRequisitionRequest, principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES))):
     """
     1-Tap Takedown Requisition Pipeline:
     Converts a radar-flagged domain into an official certified takedown notice.

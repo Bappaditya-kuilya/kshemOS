@@ -14,6 +14,10 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 import pytest
 from fastapi import HTTPException
 
+from app.security import Principal
+
+_OFFICER = Principal(role="officer", subject="OFF-TEST", officer_id="OFF-TEST")
+
 from app.models import (
     TakedownNoticeRequest,
     TakedownNoticeStatusUpdateRequest,
@@ -170,37 +174,38 @@ def test_router_endpoints_and_stats():
         target_url="https://sbi-fake-portal.top/index.html",
         brand_impersonated="State Bank of India (SBI)",
     )
-    created = router_endpoints.generate_takedown_notice_endpoint(req)
+    created = router_endpoints.generate_takedown_notice_endpoint(req, principal=_OFFICER)
     assert created.notice_id.startswith("ABUSE-2026-")
 
     # Test get notice by ID
-    fetched = router_endpoints.get_takedown_notice_endpoint(created.notice_id)
+    fetched = router_endpoints.get_takedown_notice_endpoint(principal=_OFFICER, notice_id=created.notice_id)
     assert fetched.notice_id == created.notice_id
 
     # Test update status endpoint
     updated = router_endpoints.update_takedown_status_endpoint(
-        created.notice_id,
-        TakedownNoticeStatusUpdateRequest(new_status="UNDER_REVIEW", notes="Ticket created"),
+        principal=_OFFICER,
+        notice_id=created.notice_id,
+        payload=TakedownNoticeStatusUpdateRequest(new_status="UNDER_REVIEW", notes="Ticket created"),
     )
     assert updated.status == "UNDER_REVIEW"
 
     # Test check-dns endpoint
-    dns_probe = router_endpoints.check_domain_dns_endpoint(created.notice_id)
+    dns_probe = router_endpoints.check_domain_dns_endpoint(principal=_OFFICER, notice_id=created.notice_id)
     assert dns_probe["notice_id"] == created.notice_id
 
     # Test list endpoint
-    items = router_endpoints.list_takedown_notices_endpoint()
+    items = router_endpoints.list_takedown_notices_endpoint(principal=_OFFICER)
     assert len(items) >= 4
 
     # Test stats endpoint
-    stats = router_endpoints.get_takedown_stats_endpoint()
+    stats = router_endpoints.get_takedown_stats_endpoint(principal=_OFFICER)
     assert stats.total_notices_dispatched >= 4
     assert stats.active_under_review >= 1
     assert stats.domains_suspended >= 1
 
     # Test 404 for invalid notice ID
     with pytest.raises(HTTPException) as excinfo:
-        router_endpoints.get_takedown_notice_endpoint("ABUSE-NONEXISTENT")
+        router_endpoints.get_takedown_notice_endpoint(principal=_OFFICER, notice_id="ABUSE-NONEXISTENT")
     assert excinfo.value.status_code == 404
 
 
@@ -327,14 +332,14 @@ def test_router_dispatch_api_endpoints():
         target_url="https://sbi-api-test-phish.top/test.html",
         brand_impersonated="State Bank of India (SBI)",
     )
-    created = router_endpoints.generate_takedown_notice_endpoint(req)
+    created = router_endpoints.generate_takedown_notice_endpoint(req, principal=_OFFICER)
 
     # Test /notices/{id}/dispatch-api endpoint
-    dispatch_res = router_endpoints.dispatch_takedown_api_endpoint(created.notice_id)
+    dispatch_res = router_endpoints.dispatch_takedown_api_endpoint(principal=_OFFICER, notice_id=created.notice_id)
     assert dispatch_res["status"] == "API_DISPATCHED"
     assert len(dispatch_res["dispatches"]) == 3
 
     # Test poll-all endpoint
-    poll_res = router_endpoints.poll_all_takedowns_endpoint()
+    poll_res = router_endpoints.poll_all_takedowns_endpoint(principal=_OFFICER)
     assert len(poll_res) >= 1
 
