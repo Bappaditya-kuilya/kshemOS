@@ -47,7 +47,9 @@ def set_malware_scanner(scanner) -> None:
 
 def reset_multimedia_store() -> None:
     with _LOCK:
-        _RECORDS.clear()\n    global _MALWARE_SCANNER\n    _MALWARE_SCANNER = None
+        _RECORDS.clear()
+    global _MALWARE_SCANNER
+    _MALWARE_SCANNER = None
 
 
 def _now_iso() -> str:
