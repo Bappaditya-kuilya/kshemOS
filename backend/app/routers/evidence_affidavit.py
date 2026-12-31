@@ -4,7 +4,7 @@ FastAPI Router for Section 63 BSA / 65B IEA Electronic Evidence Affidavit Compil
 from __future__ import annotations
 
 from typing import Any, Optional
-from fastapi import APIRouter, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from fastapi.responses import HTMLResponse
 
 from app.models import (
@@ -14,11 +14,15 @@ from app.models import (
 )
 from app.services import evidence_affidavit as affidavit_service
 
+from app.security import Principal, require_principal_roles
+
 router = APIRouter(prefix="/api/evidence-affidavit", tags=["Section 63 BSA / 65B IEA Affidavit Compiler"])
+
+_OFFICER_ROLES = ("officer", "supervisor", "commander", "command_officer", "admin")
 
 
 @router.post("/compile", response_model=Section63AffidavitResponse, status_code=201)
-def compile_section63_affidavit_endpoint(payload: Section63AffidavitRequest):
+def compile_section63_affidavit_endpoint(payload: Section63AffidavitRequest, principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES))):
     """
     Compiles a court-ready Section 63 BSA / 65B IEA Electronic Evidence Certificate.
 
@@ -73,6 +77,7 @@ def get_affidavit_preview_html(
     fir: Optional[str] = None,
     court: Optional[str] = None,
     affix_dsc: bool = False,
+    principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES)),
 ):
     """Returns court-ready printable HTML document directly for PDF/A print preview."""
     try:
