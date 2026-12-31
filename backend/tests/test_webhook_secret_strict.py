@@ -35,15 +35,21 @@ def test_inbound_webhook_uses_configured_secret(monkeypatch):
     monkeypatch.setenv("KSHEMOS_STRICT_AUTH_CONFIG", "1")
     monkeypatch.setenv("WEBHOOK_HMAC_SECRET", "real-webhook-secret-32-bytes-ok!!")
 
+    import time as _time
     body = json.dumps({"platform": "telegram", "message_text": "test msg"}).encode()
     sig = hmac_mod.new(b"real-webhook-secret-32-bytes-ok!!", body, hashlib.sha256).hexdigest()
     client = TestClient(app)
     r = client.post(
         "/api/syndicate-triage/webhook/inbound",
         content=body,
-        headers={"Content-Type": "application/json", "X-Webhook-Signature": "sha256=" + sig},
+        headers={
+            "Content-Type": "application/json",
+            "X-Webhook-Signature": "sha256=" + sig,
+            "X-Timestamp": str(int(_time.time())),
+            "X-Delivery-ID": "webhook-1",
+        },
     )
-    assert r.status_code == 200
+    assert r.status_code == 200, r.text
 
     # Old public constant must no longer authenticate.
     forged = hmac_mod.new(
@@ -55,7 +61,8 @@ def test_inbound_webhook_uses_configured_secret(monkeypatch):
         headers={
             "Content-Type": "application/json",
             "X-Webhook-Signature": "sha256=" + forged,
-            "X-Delivery-ID": "forged-2",
+            "X-Timestamp": str(int(_time.time())),
+            "X-Delivery-ID": "webhook-2",
         },
     )
     assert r2.status_code == 401

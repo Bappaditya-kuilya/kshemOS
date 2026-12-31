@@ -2,16 +2,29 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+
+from app.security import Principal, require_principal_roles
 
 router = APIRouter(
     prefix="/api/officer/response-teams",
     tags=["Response Team Assignment"]
 )
 
-# Store the database inside the backend directory.
-DB_PATH = Path(__file__).resolve().parents[2] / "response_teams.db"
+_OFFICER_ROLES = ("officer", "supervisor", "commander", "command_officer", "admin")
+_SUPERVISOR_ROLES = ("supervisor", "commander", "command_officer", "admin")
+
+def _db_path() -> str:
+    import os
+    from app.services.persistence import database_url
+    url = database_url() or ""
+    if url.startswith("sqlite:///"):
+        return url[len("sqlite:///"):]
+    return Path(__file__).resolve().parents[2] / "response_teams.db"
+
+
+DB_PATH = Path(_db_path())
 
 # Sample teams used for initial database setup.
 INITIAL_TEAMS = [
@@ -126,7 +139,7 @@ def assignment_history():
 
 
 @router.put("/{team_id}/reassign")
-def reassign_team(team_id: int, payload: ReassignmentRequest):
+def reassign_team(team_id: int, payload: ReassignmentRequest, principal: Principal = Depends(require_principal_roles(*_SUPERVISOR_ROLES))):
     incident = payload.incident.strip()
     reason = payload.reason.strip()
 
