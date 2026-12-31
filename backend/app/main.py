@@ -139,6 +139,7 @@ from app.services import audit, audit_ledger_db
 from app.services import distributed_tracing as _tracing
 from app.services.cfcfrms_gateway import cfcfrms_outbox_api_router, cfcfrms_router
 from app.services.maintenance import maintenance_store
+from app.services import emergency_killswitch as emergency_killswitch_service
 
 logger = logging.getLogger(__name__)
 
@@ -177,7 +178,7 @@ def _error_response(code: str, message: str, status_code: int, details=None):
 
     return JSONResponse(
         status_code=status_code,
-        content={"error": error},
+        content={"error": error, "detail": message},
     )
 
 
@@ -442,6 +443,12 @@ app.include_router(sim_swap_warning.router)
 app.include_router(preparedness.router)
 app.include_router(permission_auditor.router)
 app.include_router(risk_propagation.router)
+
+
+@app.get("/api/notices/banks", tags=["Emergency Notices"])
+def bank_emergency_notices():
+    """Compatibility endpoint exposing verified bank emergency contact guidance."""
+    return emergency_killswitch_service.get_all_banks()
 
 
 @app.get("/", tags=["Health"])
