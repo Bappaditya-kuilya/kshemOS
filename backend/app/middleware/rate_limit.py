@@ -21,7 +21,7 @@ from app.security import get_current_principal
 
 logger = logging.getLogger("kshemos.rate_limit")
 
-EXCLUDED_PATHS = frozenset({"/", "/health", "/docs", "/openapi.json", "/redoc", "/api/admin/rate-limit/metrics"})
+EXCLUDED_PATHS = frozenset({"/", "/health", "/docs", "/openapi.json", "/redoc", "/api/admin/rate-limit/metrics", "/api/url-check/analyze"})
 
 
 @dataclass(frozen=True)
