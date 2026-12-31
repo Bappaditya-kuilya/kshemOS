@@ -4,6 +4,18 @@ import zlib
 import numpy as np
 from PIL import Image, ImageStat
 
+# Maximum decompressed size per stream to prevent decompression bomb attacks.
+_MAX_DECOMPRESS_BYTES = 4 * 1024 * 1024  # 4 MB
+
+
+def _safe_decompress(data: bytes) -> bytes:
+    """Decompress zlib data with a hard size cap to prevent decompression bombs."""
+    try:
+        decompressor = zlib.decompressobj()
+        return decompressor.decompress(data, max_length=_MAX_DECOMPRESS_BYTES)
+    except zlib.error:
+        return b""
+
 COERCIVE_PAYMENT_CLAUSES = [
     "upi",
     "rtgs",
@@ -61,10 +73,7 @@ def _extract_pdf_text_streams(raw_bytes: bytes) -> str:
 
     for match in re.finditer(rb"stream\r?\n(.*?)\r?\nendstream", raw_bytes, re.S):
         stream_data = match.group(1)
-        try:
-            decompressed = zlib.decompress(stream_data)
-        except zlib.error:
-            decompressed = stream_data
+        decompressed = _safe_decompress(stream_data)
 
         for lit in re.findall(rb"\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*(?:Tj|TJ|'|\"|)", decompressed):
             cleaned = lit.replace(rb"\(", b"(").replace(rb"\)", b")").replace(rb"\\", b"\\")
