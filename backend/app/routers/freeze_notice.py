@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.services.nodal_notice_builder import (
@@ -7,7 +7,11 @@ from app.services.nodal_notice_builder import (
     resolve_bank_nodal_info,
 )
 
+from app.security import Principal, require_principal_roles
+
 router = APIRouter(prefix="/api/freeze-notice", tags=["Bank Nodal Freeze Notice"])
+
+_OFFICER_ROLES = ("officer", "supervisor", "commander", "command_officer", "admin")
 
 
 class FreezeTransferHop(BaseModel):
@@ -45,7 +49,7 @@ def resolve_ifsc_endpoint(ifsc: str = Query(..., min_length=4, max_length=11)):
 
 
 @router.post("/generate")
-def generate_nodal_notice_endpoint(body: NodalNoticeRequest):
+def generate_nodal_notice_endpoint(body: NodalNoticeRequest, principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES))):
     try:
         return build_nodal_freeze_notice(
             ncrp_ack_number=body.ncrp_ack_number,
