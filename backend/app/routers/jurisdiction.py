@@ -251,7 +251,7 @@ def create_interstate_requisition_endpoint(req: InterStateRequisitionRequest):
         raise HTTPException(status_code=500, detail=f"Inter-state requisition error: {exc}")
 
 
-@router.get("/mutual-aid/requisition/{requisition_id:path}/pdf")
+@router.get("/mutual-aid/requisition/{requisition_id}/pdf")
 def get_interstate_requisition_pdf_endpoint(requisition_id: str):
     """
     Stream vector PDF bytes for an Inter-State Cybercrime Mutual Aid Requisition.
