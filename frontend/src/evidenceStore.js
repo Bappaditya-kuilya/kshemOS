@@ -1063,10 +1063,13 @@ let backendDownUntil = 0;
 const BACKEND_RETRY_MS = 20 * 1000;
 
 async function requestBackend(path, options = {}) {
-  const res = await fetch(`${BASE_URL}${path}`, {
-    ...options,
-    headers: { 'Content-Type': 'application/json', ...options.headers },
-  });
+  const { signal, ...rest } = options;
+  const init = {
+    ...rest,
+    headers: { 'Content-Type': 'application/json', ...rest.headers },
+  };
+  if (signal) init.signal = signal;
+  const res = await fetch(`${BASE_URL}${path}`, init);
   if (!(res.headers.get('content-type') || '').includes('application/json')) {
     throw Object.assign(new Error('Backend not available'), { unavailable: true });
   }
@@ -1077,7 +1080,7 @@ async function requestBackend(path, options = {}) {
   return body;
 }
 
-export async function fetchEvidenceItems(filters = {}) {
+export async function fetchEvidenceItems(filters = {}, { signal } = {}) {
   if (Date.now() >= backendDownUntil) {
     try {
       const params = new URLSearchParams();
@@ -1086,7 +1089,7 @@ export async function fetchEvidenceItems(filters = {}) {
       if (filters.legalHold !== undefined && filters.legalHold !== null) params.set('legal_hold', filters.legalHold);
       const query = params.toString() ? `?${params.toString()}` : '';
 
-      const items = await requestBackend(`/api/evidence/items${query}`);
+      const items = await requestBackend(`/api/evidence/items${query}`, { signal });
       backendDownUntil = 0;
       return items;
     } catch {
