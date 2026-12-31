@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, Header
+from fastapi import APIRouter, HTTPException, Header, Query
 from typing import List, Optional
 from datetime import datetime, timedelta
 import hashlib
@@ -103,5 +103,10 @@ def acknowledge_alert(payload: AlertAckRequest):
     }
 
 @router.get("/audit-log", response_model=List[AlertRoutingAuditEntry])
-def get_alert_audit_logs():
-    return audit_logs
+def get_alert_audit_logs(
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+):
+    """Returns paginated audit-log entries.
+    limit (default 50, max 200) and offset bound the response size."""
+    return audit_logs[offset : offset + limit]

@@ -44,13 +44,19 @@ def create_advisory(payload: AdvisoryCreate):
 
 
 @router.get("/list", response_model=List[AdvisoryResponse])
-def list_advisories(status: Optional[str] = None):
-    """Lists all advisories in reverse chronological order, optionally filtered by status."""
+def list_advisories(
+    status: Optional[str] = None,
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+):
+    """Lists advisories in reverse chronological order, optionally filtered by status.
+    Paginated with limit (default 50, max 200) and offset to bound response size."""
     items = list(default_broadcast_engine.advisories.values())
     if status:
         items = [i for i in items if i["status"] == status]
     items.sort(key=lambda x: x["created_at"], reverse=True)
-    return [AdvisoryResponse(**i) for i in items]
+    page = items[offset : offset + limit]
+    return [AdvisoryResponse(**i) for i in page]
 
 
 @router.get("/active-banner")
