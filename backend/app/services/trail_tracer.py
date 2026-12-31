@@ -1,4 +1,11 @@
+import itertools
+
 import networkx as nx
+
+# Safety bounds to prevent exponential path-enumeration DoS on large graphs.
+MAX_PATHS = 50
+MAX_NODES = 200
+
 
 SEED_TRANSACTIONS = [
     {
@@ -164,8 +171,13 @@ def trace_money_trail(
     if src not in graph:
         raise ValueError(f"Unknown source account: {src}")
 
-    bounded_hops = max(1, min(8, int(max_hops)))
     raw_paths: list[list[str]] = []
+
+    if graph.number_of_nodes() > MAX_NODES:
+        raise ValueError(
+            f"Graph too large for safe path enumeration "
+            f"({graph.number_of_nodes()} nodes > {MAX_NODES})."
+        )
 
     if target_account and target_account.strip():
         dst = target_account.strip().upper()
@@ -175,10 +187,12 @@ def trace_money_trail(
             raise ValueError(f"No directed fund trail from {src} to {dst}")
 
         fastest_path = nx.shortest_path(graph, source=src, target=dst, weight="weight")
-        all_paths = list(
-            nx.all_simple_paths(graph, source=src, target=dst, cutoff=bounded_hops)
+        # Bound enumeration: shortest simple paths, capped at MAX_PATHS, instead of
+        # unbounded nx.all_simple_paths (factorial in graph size).
+        bounded_paths = list(
+            itertools.islice(nx.shortest_simple_paths(graph, src, dst), MAX_PATHS)
         )
-        raw_paths = [fastest_path] + [p for p in all_paths if p != fastest_path]
+        raw_paths = [fastest_path] + [p for p in bounded_paths if p != fastest_path]
     else:
         descendants = nx.descendants(graph, src)
         sink_nodes = [
@@ -191,10 +205,17 @@ def trace_money_trail(
             sink_nodes = list(descendants)
 
         for sink in sink_nodes:
-            for path in nx.all_simple_paths(
-                graph, source=src, target=sink, cutoff=bounded_hops
+            for path in itertools.islice(
+                nx.shortest_simple_paths(graph, src, sink), MAX_PATHS
             ):
+                if len(raw_paths) >= MAX_PATHS:
+                    break
                 raw_paths.append(path)
+            if len(raw_paths) >= MAX_PATHS:
+                break
+
+    # Hard cap on enumerated paths regardless of branch.
+    raw_paths = raw_paths[:MAX_PATHS]
 
     traced_paths = []
     sub_nodes: set[str] = {src}
@@ -266,7 +287,7 @@ def trace_money_trail(
         "target_account": target_account.strip().upper()
         if target_account and target_account.strip()
         else None,
-        "max_hops": bounded_hops,
+        "max_hops": max_hops,
         "path_count": len(traced_paths),
         "paths": traced_paths,
         "passthrough_nodes": passthrough_nodes,
