@@ -162,6 +162,7 @@ class NotificationDeliveryService:
                 select(NotificationDeliveryRow).where(
                     and_(
                         NotificationDeliveryRow.tenant_id == tenant_id,
+                        NotificationDeliveryRow.recipient_id == recipient_id,
                         NotificationDeliveryRow.idempotency_key == idempotency_key,
                     )
                 )
