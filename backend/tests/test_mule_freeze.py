@@ -3,6 +3,8 @@ Unit and Integration Tests for Automated UPI Mule Account Freeze Dispatch via CF
 """
 import os
 import sys
+import time
+
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from datetime import datetime, timezone
@@ -271,3 +273,78 @@ def test_mule_freeze_api_endpoints():
     assert s_data["total_requests"] == 1
     assert s_data["frozen"] == 1
     assert s_data["total_amount_protected_inr"] == 55000.0
+
+
+def test_freeze_registry_is_size_capped_evicts_oldest(monkeypatch):
+    """Registry cannot grow without bound: oldest entries are evicted first."""
+    monkeypatch.setattr(mule_freeze, "_MAX_FREEZE_REGISTRY_ENTRIES", 10)
+    mule_freeze.reset()
+
+    freeze_ids = []
+    for i in range(20):
+        record = mule_freeze.dispatch_freeze_request(
+            incident_id=f"INC-2026-CAP-{i:03d}",
+            suspect_vpa=f"cap.mule.{i}@okaxis",
+            transaction_amount=1000.0 + i,
+        )
+        freeze_ids.append(record["freeze_id"])
+
+    assert len(mule_freeze._FREEZE_REGISTRY) == 10
+    assert set(mule_freeze._FREEZE_REGISTRY.keys()) == set(freeze_ids[-10:])
+    for fid in freeze_ids[:10]:
+        assert mule_freeze.get_freeze_request(fid) is None
+
+
+def test_prune_expired_removes_stale_freeze_records():
+    """prune_expired drops records older than max_age_seconds, keeps recent ones."""
+    mule_freeze.reset()
+    now_ms = int(time.time() * 1000)
+
+    recent = mule_freeze.dispatch_freeze_request(
+        incident_id="INC-RECENT",
+        suspect_vpa="recent.mule@ybl",
+        transaction_amount=100.0,
+    )
+    stale = mule_freeze.dispatch_freeze_request(
+        incident_id="INC-STALE",
+        suspect_vpa="stale.mule@ybl",
+        transaction_amount=200.0,
+    )
+    # Backdate the stale record beyond the default 30-day max age.
+    mule_freeze._FREEZE_REGISTRY[stale["freeze_id"]]["dispatched_at_ms"] = (
+        now_ms - 40 * 24 * 3600 * 1000
+    )
+
+    removed = mule_freeze.prune_expired(max_age_seconds=30 * 24 * 60 * 60)
+
+    assert removed == 1
+    assert mule_freeze.get_freeze_request(recent["freeze_id"]) is not None
+    assert mule_freeze.get_freeze_request(stale["freeze_id"]) is None
+
+
+def test_list_and_stats_reflect_pruned_registry():
+    """list_freeze_requests and get_freeze_stats reflect a pruned registry."""
+    mule_freeze.reset()
+    now_ms = int(time.time() * 1000)
+
+    r1 = mule_freeze.dispatch_freeze_request(
+        incident_id="INC-A",
+        suspect_vpa="a.mule@okaxis",
+        transaction_amount=5000.0,
+    )
+    r2 = mule_freeze.dispatch_freeze_request(
+        incident_id="INC-B",
+        suspect_vpa="b.mule@okaxis",
+        transaction_amount=7000.0,
+    )
+    mule_freeze._FREEZE_REGISTRY[r2["freeze_id"]]["dispatched_at_ms"] = (
+        now_ms - 40 * 24 * 3600 * 1000
+    )
+
+    listed = mule_freeze.list_freeze_requests()
+    assert len(listed) == 1
+    assert listed[0]["freeze_id"] == r1["freeze_id"]
+
+    stats = mule_freeze.get_freeze_stats()
+    assert stats["total_requests"] == 1
+    assert stats["dispatched"] == 1

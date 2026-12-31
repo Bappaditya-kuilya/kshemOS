@@ -211,6 +211,12 @@ _freeze_counter = itertools.count(1001)
 # Persistent in-memory registry of dispatched freeze mandates and audit events
 _FREEZE_REGISTRY: dict[str, dict[str, Any]] = {}
 
+# Bounds for the in-memory freeze registry so it cannot grow without bound.
+# Records older than this (by dispatched_at_ms) are evicted as expired (default 30 days).
+_FREEZE_REGISTRY_MAX_AGE_SECONDS = 30 * 24 * 60 * 60
+# Hard cap on total entries; the oldest are evicted first when at capacity.
+_MAX_FREEZE_REGISTRY_ENTRIES = 10_000
+
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -225,6 +231,26 @@ def reset():
     with _lock:
         global _FREEZE_REGISTRY
         _FREEZE_REGISTRY = {}
+
+
+def prune_expired(max_age_seconds: int = _FREEZE_REGISTRY_MAX_AGE_SECONDS) -> int:
+    """Remove registry records older than ``max_age_seconds`` (by ``dispatched_at_ms``).
+
+    Returns the number of records removed.
+    """
+    now = _now_ms()
+    cutoff_ms = now - max_age_seconds * 1000
+    removed = 0
+    with _lock:
+        stale = [
+            freeze_id
+            for freeze_id, record in _FREEZE_REGISTRY.items()
+            if record.get("dispatched_at_ms", 0) < cutoff_ms
+        ]
+        for freeze_id in stale:
+            _FREEZE_REGISTRY.pop(freeze_id, None)
+            removed += 1
+    return removed
 
 
 def validate_vpa(vpa: str) -> dict[str, Any]:
@@ -727,6 +753,17 @@ def dispatch_freeze_request(
             "audit_events": audit_events,
         }
 
+        # Enforce TTL + size cap before inserting: prune expired records, then
+        # evict oldest while at/over cap so the registry never exceeds the cap
+        # after the insert.
+        prune_expired(_FREEZE_REGISTRY_MAX_AGE_SECONDS)
+        while len(_FREEZE_REGISTRY) >= _MAX_FREEZE_REGISTRY_ENTRIES:
+            oldest_id = min(
+                _FREEZE_REGISTRY.items(),
+                key=lambda kv: kv[1].get("dispatched_at_ms", 0),
+            )[0]
+            _FREEZE_REGISTRY.pop(oldest_id, None)
+
         _FREEZE_REGISTRY[freeze_id] = record
         return record
 
@@ -809,6 +846,8 @@ def list_freeze_requests(
 ) -> list[dict[str, Any]]:
     """List and filter freeze requests from registry."""
     with _lock:
+        # Drop expired records so the returned page reflects a bounded registry.
+        prune_expired(_FREEZE_REGISTRY_MAX_AGE_SECONDS)
         results = []
         for record in reversed(list(_FREEZE_REGISTRY.values())):
             if incident_id and record["incident_id"] != incident_id:

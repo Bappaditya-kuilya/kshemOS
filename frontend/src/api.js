@@ -120,6 +120,69 @@ async function handle(res) {
   return res.json();
 }
 
+// Default request timeout (ms). Override per-request via opts.timeout.
+const REQUEST_TIMEOUT_MS = 30000;
+
+/**
+ * Central fetch wrapper with AbortController support and a default timeout.
+ *
+ * Options:
+ *   signal  - AbortSignal to link; an external abort aborts this request
+ *   timeout - ms; defaults to REQUEST_TIMEOUT_MS. Set 0/false to disable.
+ *   method, headers, body - passed through to fetch
+ *
+ * Returns the fetch Response (callers typically pass it to `handle`).
+ */
+async function request(url, opts = {}) {
+  const { signal, timeout = REQUEST_TIMEOUT_MS, ...rest } = opts;
+  const controller = new AbortController();
+
+  // Link an external signal so either side can abort the request.
+  if (signal) {
+    if (signal.aborted) controller.abort();
+    else signal.addEventListener('abort', () => controller.abort(), { once: true });
+  }
+
+  let timer = null;
+  const timeoutPromise = timeout && timeout > 0
+    ? new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          reject(new Error(`Request timed out after ${timeout}ms`));
+        }, timeout);
+      })
+    : null;
+
+  const fetchPromise = fetch(url, { ...rest, signal: controller.signal });
+
+  try {
+    return timeoutPromise
+      ? await Promise.race([fetchPromise, timeoutPromise])
+      : await fetchPromise;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/**
+ * Wrap a request promise so callers can abort it externally.
+ * Returns { promise, abort }; calling abort() rejects with an AbortError.
+ */
+export function abortableRequest(promise) {
+  let rejectAbort;
+  const abort = () => {
+    if (rejectAbort) rejectAbort(new Error('Request aborted'));
+  };
+  const wrapped = new Promise((resolve, reject) => {
+    rejectAbort = reject;
+    promise.then(resolve, (err) => {
+      rejectAbort = null;
+      reject(err);
+    });
+  });
+  return { promise: wrapped, abort };
+}
+
 // ======================================================
 // CITIZEN AND SCAM ANALYSIS APIs
 // ======================================================
@@ -186,7 +249,7 @@ async function graphReviewRequest(path, analystToken, options = {}) {
     headers['Content-Type'] = 'application/json';
   }
 
-  const response = await fetch(
+  const response = await request(
     `${BASE_URL.replace(/\/+$/, '')}/api/graph${path}`,
     {
       ...options,
