@@ -122,6 +122,11 @@ def test_api_returns_413_on_quota_exceeded_and_resume_status(tmp_path, monkeypat
 
     test_app = FastAPI()
     test_app.include_router(chunked_evidence.router)
+    from app.security import Principal, get_current_principal
+
+    test_app.dependency_overrides[get_current_principal] = lambda: Principal(
+        role="officer", subject="OFF-962", officer_id="OFF-962"
+    )
     client = TestClient(test_app)
 
     over_init = client.post(

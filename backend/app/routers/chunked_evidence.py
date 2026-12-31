@@ -2,7 +2,7 @@
 
 from typing import Optional
 
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from app.services.chunked_evidence_upload import (
@@ -13,7 +13,11 @@ from app.services.chunked_evidence_upload import (
     chunked_uploader,
 )
 
+from app.security import Principal, require_principal_roles
+
 router = APIRouter(prefix="/api/evidence/uploads", tags=["chunked-evidence-uploads"])
+
+_OFFICER_ROLES = ("officer", "supervisor", "commander", "command_officer", "admin")
 
 
 class InitUploadRequest(BaseModel):
@@ -32,7 +36,7 @@ class InitUploadRequest(BaseModel):
 
 
 @router.post("/init")
-def init_chunked_upload(payload: InitUploadRequest) -> dict:
+def init_chunked_upload(payload: InitUploadRequest, principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES))) -> dict:
     """Initialize a resumable disk-backed chunked evidence upload session."""
     try:
         return chunked_uploader.init_upload(**payload.model_dump())
@@ -48,6 +52,7 @@ async def upload_evidence_chunk(
     index: int,
     request: Request,
     x_chunk_sha256: str = Header(...),
+    principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES)),
 ) -> dict:
     """Upload a single chunk with per-chunk SHA-256 verification and quota enforcement."""
     data = await request.body()
@@ -70,7 +75,7 @@ async def upload_evidence_chunk(
 
 @router.get("/{upload_id}/status")
 @router.get("/{upload_id}/missing")
-def get_upload_status(upload_id: str) -> dict:
+def get_upload_status(upload_id: str, principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES))) -> dict:
     """Query uploaded/missing chunk indices and byte quota status to resume an interrupted upload."""
     try:
         return chunked_uploader.get_resume_status(upload_id)
@@ -79,7 +84,7 @@ def get_upload_status(upload_id: str) -> dict:
 
 
 @router.post("/{upload_id}/finalize")
-def finalize_chunked_upload(upload_id: str) -> dict:
+def finalize_chunked_upload(upload_id: str, principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES))) -> dict:
     """Verify staged chunks, check magic bytes, and atomically commit artifact to Evidence Vault."""
     try:
         return chunked_uploader.finalize(upload_id)
@@ -92,7 +97,7 @@ def finalize_chunked_upload(upload_id: str) -> dict:
 
 
 @router.post("/cleanup")
-def cleanup_expired_uploads() -> dict:
+def cleanup_expired_uploads(principal: Principal = Depends(require_principal_roles(*_OFFICER_ROLES))) -> dict:
     """Purge expired uncommitted chunk upload sessions."""
     removed = chunked_uploader.expire_stale_sessions()
     return {"expired_sessions_removed": removed}

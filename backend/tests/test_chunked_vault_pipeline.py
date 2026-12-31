@@ -19,6 +19,17 @@ from app.services.chunked_evidence_upload import (
 
 
 @pytest.fixture(autouse=True)
+def _officer_principal():
+    from app.security import Principal, get_current_principal
+
+    app.dependency_overrides[get_current_principal] = lambda: Principal(
+        role="officer", subject="OFF-962", officer_id="OFF-962"
+    )
+    yield
+    app.dependency_overrides.clear()
+
+
+@pytest.fixture(autouse=True)
 def reset_vault(monkeypatch, tmp_path):
     monkeypatch.setenv("KSHEMOS_UPLOAD_STAGING_DIR", str(tmp_path / "staging"))
     chunked_uploader.staging_dir = tmp_path / "staging"
