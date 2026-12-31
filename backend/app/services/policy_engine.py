@@ -66,7 +66,7 @@ class PolicyEngine:
         }
         allowed_fields = {"resource", "action", "roles", "priority"} | flags
 
-        seen_operations = set()
+        seen_operations = {}
 
         for rule in rules:
             if not isinstance(rule, dict):
@@ -83,11 +83,12 @@ class PolicyEngine:
             roles = rule["roles"]
 
             operation = (resource, action)
-            if operation in seen_operations:
+            priority = rule.get("priority", 0)
+            if operation in seen_operations and seen_operations[operation] == priority:
                 raise PolicyValidationError(
-                    f"Duplicate policy rule: {resource}.{action}"
+                    f"Duplicate policy rule at the same priority: {resource}.{action}"
                 )
-            seen_operations.add(operation)
+            seen_operations[operation] = priority
 
             if (
                 not isinstance(resource, str)
