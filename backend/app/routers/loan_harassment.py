@@ -1,13 +1,21 @@
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
+from app.services.loan_harassment_classifier import classify_loan_harassment_evidence
 from app.services.loan_harassment_shield import (
     KNOWN_NBFC_REGISTRY,
     PERMISSION_REVOCATION_GUIDE,
     triage_loan_app_harassment,
 )
 
-router = APIRouter(prefix="/api/loan-shield", tags=["Loan Harassment Shield"])
+router = APIRouter(tags=["Loan Harassment Shield"])
+
+
+class LoanClassifyRequest(BaseModel):
+    messages: list[str] = Field(default_factory=list)
+    call_count_24h: int = Field(default=0, ge=0)
+    requested_permissions: list[str] = Field(default_factory=list)
+    third_party_contacted: bool = False
 
 
 class LoanShieldTriageRequest(BaseModel):
@@ -20,7 +28,7 @@ class LoanShieldTriageRequest(BaseModel):
     evidence_text: str = Field(default="", max_length=6000)
 
 
-@router.get("/registry")
+@router.get("/api/loan-shield/registry")
 def get_nbfc_registry_and_guide():
     return {
         "nbfc_registry": [
@@ -30,7 +38,7 @@ def get_nbfc_registry_and_guide():
     }
 
 
-@router.post("/triage")
+@router.post("/api/loan-shield/triage")
 def triage_loan_harassment_endpoint(body: LoanShieldTriageRequest):
     try:
         return triage_loan_app_harassment(
@@ -46,7 +54,7 @@ def triage_loan_harassment_endpoint(body: LoanShieldTriageRequest):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@router.post("/classify")
+@router.post("/api/loan-guard/classify")
 def classify_loan_harassment_endpoint(body: LoanClassifyRequest):
     """Classify extortion threats, contact-scraping signals, and attach RBI/IT Act grievance guidance."""
     return classify_loan_harassment_evidence(**body.model_dump())
