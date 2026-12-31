@@ -44,6 +44,14 @@ _clusters: Dict[str, Dict[str, Any]] = {}
 _advisories: Dict[str, Dict[str, Any]] = {}
 _citizen_reports_pool: List[Dict[str, Any]] = []
 
+# Bounds for the in-memory mesh stores so they cannot grow without bound.
+# Entries older than this (by their stored timestamp) are evicted as expired (default 30 days).
+_MESH_STORE_MAX_AGE_SECONDS = 30 * 24 * 60 * 60
+# Hard caps on total entries; the oldest are evicted first when at capacity.
+_MAX_CLUSTERS = 10_000
+_MAX_ADVISORIES = 10_000
+_MAX_CITIZEN_REPORTS = 50_000
+
 # Service Area Registry for Delhi-NCR Metropolitan Grid
 SERVICE_AREAS_REGISTRY: Dict[str, Dict[str, Any]] = {
     "SA-NORTH-01": {
@@ -144,6 +152,56 @@ def _now_ms() -> int:
     return int(time.time() * 1000)
 
 
+def prune_expired(max_age_seconds: int = _MESH_STORE_MAX_AGE_SECONDS) -> dict[str, int]:
+    """Drop stale reports, advisories, and clusters older than ``max_age_seconds``.
+
+    Reports are filtered by ``timestamp``, advisories by ``drafted_at``, and
+    clusters by ``last_complaint_timestamp``. Returns counts removed per store.
+    """
+    now = _now_ms()
+    cutoff_ms = now - max_age_seconds * 1000
+    removed = {"reports": 0, "advisories": 0, "clusters": 0}
+    with _lock:
+        kept = [
+            report
+            for report in _citizen_reports_pool
+            if report.get("timestamp", 0) >= cutoff_ms
+        ]
+        removed["reports"] = len(_citizen_reports_pool) - len(kept)
+        _citizen_reports_pool[:] = kept
+
+        stale_advisories = [
+            advisory_id
+            for advisory_id, advisory in _advisories.items()
+            if advisory.get("drafted_at", 0) < cutoff_ms
+        ]
+        for advisory_id in stale_advisories:
+            _advisories.pop(advisory_id, None)
+            removed["advisories"] += 1
+
+        stale_clusters = [
+            cluster_id
+            for cluster_id, cluster in _clusters.items()
+            if cluster.get("last_complaint_timestamp", 0) < cutoff_ms
+        ]
+        for cluster_id in stale_clusters:
+            _clusters.pop(cluster_id, None)
+            removed["clusters"] += 1
+
+    _evict_lru_if_needed()
+    return removed
+
+
+def _evict_lru_if_needed() -> None:
+    """Enforce the store size caps by evicting the oldest entries first."""
+    while len(_clusters) > _MAX_CLUSTERS:
+        _clusters.pop(next(iter(_clusters)))
+    while len(_advisories) > _MAX_ADVISORIES:
+        _advisories.pop(next(iter(_advisories)))
+    while len(_citizen_reports_pool) > _MAX_CITIZEN_REPORTS:
+        _citizen_reports_pool.pop(0)
+
+
 def haversine_distance_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     R = 6371.0
     phi1 = math.radians(lat1)
@@ -223,6 +281,8 @@ def ingest_verified_citizen_report(
     and drafts an automated localized micro-advisory if the threshold is met.
     """
     with _lock:
+        # Drop expired entries so ingestion never stores into an unbounded pool.
+        prune_expired(_MESH_STORE_MAX_AGE_SECONDS)
         now = raw_timestamp or _now_ms()
         anon_ref = f"ANON-REF-{next(_report_counter)}"
 
@@ -387,6 +447,8 @@ def query_citizen_portal_mesh_banner(
     Withholds advisories outside the affected jurisdiction boundary to prevent panic.
     """
     with _lock:
+        # Drop expired entries so queries reflect a bounded, current store.
+        prune_expired(_MESH_STORE_MAX_AGE_SECONDS)
         published = [
             a for a in _advisories.values()
             if a.get("status") == "PUBLISHED_ACTIVE"

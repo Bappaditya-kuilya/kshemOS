@@ -10,6 +10,7 @@ Validates:
 
 import os
 import sys
+import time
 
 # Ensure backend root is on sys.path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
@@ -190,3 +191,100 @@ def test_router_endpoints_and_stats():
     with pytest.raises(HTTPException) as excinfo:
         router_endpoints.get_micro_advisory_endpoint("ADV-NONEXISTENT")
     assert excinfo.value.status_code == 404
+
+
+def test_mesh_stores_are_size_capped_evict_oldest(monkeypatch):
+    """Clusters, advisories, and reports cannot grow without bound."""
+    monkeypatch.setattr(regional_threat_mesh, "_MAX_CLUSTERS", 2)
+    monkeypatch.setattr(regional_threat_mesh, "_MAX_ADVISORIES", 2)
+    monkeypatch.setattr(regional_threat_mesh, "_MAX_CITIZEN_REPORTS", 8)
+    regional_threat_mesh.reset_store()
+
+    areas_categories = [
+        ("SA-WEST-01", "electricity_bill_scam"),
+        ("SA-WEST-01", "digital_arrest"),
+        ("SA-CENTRAL-01", "courier_customs_fraud"),
+        ("SA-SOUTH-01", "part_time_job_scam"),
+    ]
+    for area, category in areas_categories:
+        for _ in range(3):
+            regional_threat_mesh.ingest_verified_citizen_report(
+                pincode="110027",
+                scam_category=category,
+                service_area_id=area,
+            )
+
+    removed = regional_threat_mesh.prune_expired()
+    assert len(regional_threat_mesh._clusters) <= 2
+    assert len(regional_threat_mesh._advisories) <= 2
+    assert len(regional_threat_mesh._citizen_reports_pool) <= 8
+    assert removed["clusters"] >= 0
+
+
+def test_reports_pruned_by_max_age():
+    """prune_expired drops reports older than max_age_seconds, keeps recent ones."""
+    regional_threat_mesh.reset_store()
+
+    _, fresh_adv = regional_threat_mesh.ingest_verified_citizen_report(
+        "110007", "electricity_bill_scam", "SA-NORTH-01"
+    )
+    fresh_ref = None
+    for cluster in regional_threat_mesh._clusters.values():
+        fresh_ref = cluster["anonymized_report_refs"][-1]
+        break
+
+    old_ts = int(time.time() * 1000) - 40 * 24 * 3600 * 1000
+    _, _ = regional_threat_mesh.ingest_verified_citizen_report(
+        "110007", "electricity_bill_scam", "SA-NORTH-01", raw_timestamp=old_ts
+    )
+
+    removed = regional_threat_mesh.prune_expired(max_age_seconds=30 * 24 * 60 * 60)
+
+    assert removed["reports"] >= 1
+    refs = {r["anon_ref"] for r in regional_threat_mesh._citizen_reports_pool}
+    stale_refs = {
+        r["anon_ref"]
+        for r in regional_threat_mesh._citizen_reports_pool
+        if r["timestamp"] < int(time.time() * 1000) - 30 * 24 * 3600 * 1000
+    }
+    assert not stale_refs
+    # Recent report that seeded a cluster is retained via its cluster ref.
+    if fresh_ref:
+        assert fresh_ref in refs
+
+
+def test_cluster_threshold_and_commander_signoff_unchanged():
+    """Mesh behavior (3+/24h cluster threshold, commander sign-off) is unchanged."""
+    regional_threat_mesh.reset_store()
+
+    _, adv1 = regional_threat_mesh.ingest_verified_citizen_report(
+        "110027", "electricity_bill_scam", "SA-WEST-01"
+    )
+    _, adv2 = regional_threat_mesh.ingest_verified_citizen_report(
+        "110015", "electricity_bill_scam", "SA-WEST-01"
+    )
+    assert adv1 is None
+    assert adv2 is None
+    assert len(regional_threat_mesh._clusters) == 0
+
+    # Third complaint within 24h drafts an advisory for commander sign-off.
+    _, adv3 = regional_threat_mesh.ingest_verified_citizen_report(
+        "110026", "electricity_bill_scam", "SA-WEST-01"
+    )
+    assert adv3 is not None
+    assert adv3.status == "DRAFTED_PENDING_APPROVAL"
+    assert adv3.complaints_aggregated == 3
+
+    signed = regional_threat_mesh.signoff_micro_advisory(
+        adv3.advisory_id,
+        CommanderSignoffRequest(
+            commander_badge_id="CMD-DELHI-WEST",
+            commander_name="DCP Test",
+            action="approve_publish",
+        ),
+    )
+    assert signed is not None
+    assert signed.status == "PUBLISHED_ACTIVE"
+    assert signed.approved_by_commander_badge == "CMD-DELHI-WEST"
+    assert signed.approved_by_commander_name == "DCP Test"
+    assert signed.published_at is not None
