@@ -223,7 +223,7 @@ def compile_zero_fir_endpoint(req: ZeroFirDossierRequest):
         raise HTTPException(status_code=500, detail=f"Zero-FIR compilation error: {exc}")
 
 
-@router.get("/zero-fir/{zero_fir_number:path}/pdf")
+@router.get("/zero-fir/{zero_fir_number}/pdf")
 def get_zero_fir_pdf_endpoint(zero_fir_number: str):
     """
     Stream vector PDF bytes for a registered Section 173 BNSS Zero-FIR dossier.
