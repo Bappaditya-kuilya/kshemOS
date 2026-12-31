@@ -315,7 +315,7 @@ def export_evaluation_records() -> dict[str, Any]:
     Synthetic relationships are retained for transparency but are
     excluded from binary evaluation eligibility.
     """
-    graph = get_graph_snapshot()
+    graph = get_graph()
 
     edges_by_id = {
         data["edge_id"]: dict(data)
